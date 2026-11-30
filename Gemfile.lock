@@ -226,7 +226,7 @@ GEM
     prettyprint (0.2.1)
     prism (2.1.0)
     pstore (0.3.0)
-    public_suffix (7.0.5)
+    public_suffix (7.1.0)
     pundit (2.5.2)
       activesupport (>= 3.0.0)
     racc (1.8.1)
@@ -352,7 +352,7 @@ GEM
     unicode-emoji (4.3.0)
     uri (1.1.2)
     useragent (0.16.11)
-    webmock (3.40.0)
+    webmock (3.42.0)
       addressable (>= 2.8.0)
       crack (>= 0.3.2)
       hashdiff (>= 0.4.0, < 2.0.0)
@@ -372,7 +372,7 @@ DEPENDENCIES
   rspec-rails (~> 6.1)
   rubocop-rails-omakase
   ruby-openai (~> 7.0)
-  webmock (~> 3.23)
+  webmock (~> 3.42)
 
 BUNDLED WITH
    2.5.23
