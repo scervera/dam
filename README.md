@@ -25,7 +25,7 @@ The gem is distributed from GitHub, not RubyGems (a different gem named `dam` ma
 
 ```ruby
 # Gemfile
-gem "dam", git: "https://github.com/scervera/dam.git", tag: "v0.3.3"
+gem "dam", git: "https://github.com/scervera/dam.git", tag: "v0.4.0"
 ```
 
 ```bash
@@ -126,6 +126,9 @@ The DAM publishes `ActiveSupport::Notifications` events for side effects your ap
 | Event | Payload | When |
 |---|---|---|
 | `asset_created.dam` | `asset:` | After an asset is created and committed, e.g. for usage metering |
+| `asset_updated.dam` | `asset:` | After an asset, its tags or its files change, or it is restored from the recycle bin |
+| `asset_deleted.dam` | `asset:` | After an asset is moved to the recycle bin, and again when its row is deleted (`asset.destroyed?`). Can repeat, so handle it idempotently |
+| `collection_changed.dam` | `collection:` | After a collection or its assets change, or it is deleted (`collection.destroyed?`) |
 | `asset_destroying.dam` | `asset:` | Before an asset row is deleted. Delete rows that reference it here; an exception aborts the delete |
 | `ai_usage.dam` | `tenant:`, `input_tokens:`, `output_tokens:`, `provider:`, `model:` | After each AI request |
 
@@ -135,9 +138,25 @@ ActiveSupport::Notifications.subscribe("asset_destroying.dam") do |event|
 end
 ```
 
+## Extending the DAM
+
+Add-on gems and host apps can plug in without patching the engine:
+
+```ruby
+# Extra attributes on every asset. List responses are cached and shared between users, so
+# the result must depend on the asset only.
+Dam.config.asset_serializer_extensions << ->(asset) { { rating: Rating.for(asset) } }
+
+# Code that runs in Dam::Api::V1::AssetsController.
+ActiveSupport.on_load(:dam_assets_controller) { include MyAssetActions }
+
+# Optional features, for your app to report to its API clients.
+Dam.feature_flags[:desktop_sync] = true
+```
+
 ## API
 
-All endpoints are relative to the mount point.
+[`swagger/v1/openapi.yaml`](swagger/v1/openapi.yaml) describes every endpoint (OpenAPI 3.0), for example to generate a client. All endpoints are relative to the mount point.
 
 | Resource | Endpoints |
 |---|---|
@@ -149,6 +168,14 @@ All endpoints are relative to the mount point.
 | Drop zones | `/drop_zones` (CRUD), `POST /drop_zones/:id/subscribe`, `DELETE /drop_zones/:id/unsubscribe`, `GET /drop_zones/:id/files`, `POST /drop_zones/:id/upload` |
 | Watched folders | `/watched_folders` (CRUD), `POST /watched_folders/:id/scan_now`, `GET /watched_folders/:id/scan_history`, `/notifications` |
 | Faces | `/face_people` (CRUD), `PUT /face_detections/:id/identify` |
+
+### Keeping a copy in sync
+
+`GET /assets?updated_since=<ISO 8601 time>` lists the assets changed at or after that time, ordered by `updated_at` and `id`. Assets can change while you page through them, so instead of asking for page 2, repeat the request with the last asset's `updated_at`, and ignore assets you already have. (Use `page` only when a whole page has the same `updated_at`.) Start each sync a few seconds before the previous one ended, to catch changes that were still being saved. Deleted assets are not listed; subscribe to `asset_deleted.dam` to track them.
+
+Each asset has the `byte_size` and `checksum` (base64 MD5) of its original file. `GET /assets/:id/stream` supports byte ranges; send its `ETag` as `If-Range` to resume a download.
+
+### Watched folder scans
 
 Watched folders are scanned by `Dam::WatchedFolderSchedulerJob`. It runs in one of two modes (`config.watched_folder_scheduler`):
 
@@ -206,5 +233,7 @@ bundle install
 bin/rails db:create db:schema:load   # RAILS_ENV=test; set DATABASE_URL if needed
 bundle exec rspec
 ```
+
+`spec/openapi` checks responses against the documented schemas. After changing the API or the version, run `bundle exec rake openapi` to regenerate `swagger/v1/openapi.yaml`.
 
 `spec/live` calls the real AI APIs and is skipped unless `DAM_LIVE_AI=1` (with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and/or `DAM_LIVE_OPENAI_COMPATIBLE_URL` set).

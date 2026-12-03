@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+- `GET /assets?updated_since=<ISO 8601>` lists assets changed since a time, ordered by `updated_at` and `id`; `order=updated_at,id` gives that order without the filter.
+- Assets include the `checksum` (base64 MD5) and `byte_size` of their original file.
+- Events `asset_updated.dam`, `asset_deleted.dam` and `collection_changed.dam`.
+- Extension points: `config.asset_serializer_extensions`, `ActiveSupport.on_load(:dam_assets_controller)` and `Dam.feature_flags`.
+- An OpenAPI description of the API, `swagger/v1/openapi.yaml`.
+
+### Changed
+- `GET /assets/:id/stream` sends files in chunks instead of loading them into memory. It also supports suffix ranges (`bytes=-500`), `ETag` and `If-Range`, and answers 416 to ranges past the end of the file.
+- `GET /assets` and `/assets/search` are ordered by `id` unless `order` or `updated_since` is given (before, the order was undefined and pages could overlap).
+- Changing an asset's tags updates its `updated_at`; changing a collection's assets updates the collection's.
+
+### Fixed
+- `POST /collections/:id/add_asset` reported success without adding the asset.
+- Deleting or purging an asset that is in a collection failed.
+- Removing a tag from an asset left the cached asset list unchanged.
+- `POST /drop_zones/:id/subscribe` always failed with "Tenant must exist".
+- `DELETE /face_people/:id` always failed.
+
+### Upgrading
+New installs get an index for `updated_since`. Existing apps should add it:
+
+```ruby
+add_index :dam_assets, [ :tenant_id, :updated_at, :id ]
+```
+
 ## 0.3.3
 
 ### Fixed

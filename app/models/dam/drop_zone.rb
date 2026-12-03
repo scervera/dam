@@ -61,6 +61,7 @@ module Dam
     def subscribe_user!(user, notification_preferences = {})
       subscription = drop_zone_subscriptions.find_or_initialize_by(user: user)
       subscription.notification_preferences = notification_preferences
+      subscription.tenant = tenant
       subscription.subscribed_at = Time.current
       subscription.save!
       subscription

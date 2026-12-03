@@ -1,6 +1,7 @@
 module Dam
   class AssetTag < ApplicationRecord
-    belongs_to :asset, class_name: "Dam::Asset"
+    # An asset's tags are part of its API representation, so changing them updates it.
+    belongs_to :asset, class_name: "Dam::Asset", touch: true
     belongs_to :tag, class_name: "Dam::Tag"
     belongs_to :tenant, class_name: Dam.tenant_class_name
 

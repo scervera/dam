@@ -8,6 +8,9 @@ module Dam
     before_validation :ensure_tenant_is_set
     after_commit :bump_asset_list_cache_version, on: [ :create, :update, :destroy ]
 
+    # Renaming a tag changes every asset that has it (deleting one does so through asset_tags).
+    after_update :touch_assets, if: :saved_change_to_name?
+
     # Validations
     validates :name, presence: true, uniqueness: { scope: :tenant_id }, length: { minimum: 2, maximum: 50 }
     validates :name, format: { with: /\A[a-zA-Z0-9\s\-_:]+\z/, message: "can only contain letters, numbers, spaces, hyphens, underscores, and colons" }
@@ -36,6 +39,10 @@ module Dam
     end
 
     private
+
+    def touch_assets
+      assets.find_each(&:touch)
+    end
 
     def bump_asset_list_cache_version
       return if tenant_id.blank?

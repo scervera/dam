@@ -1,0 +1,477 @@
+require "swagger_helper"
+
+RSpec.describe "DAM API" do
+  extend OpenapiEndpoint
+  # Short names for the schema types (constants don't resolve inside describe blocks).
+  string, integer, time = OpenapiSchemas::STRING, OpenapiSchemas::INTEGER, OpenapiSchemas::TIME
+  boolean, any = OpenapiSchemas::BOOLEAN, OpenapiSchemas::ANY_OBJECT
+  paging = { page: integer, per_page: integer }
+  text = ->(schema, description) { schema.merge(description: description) }
+
+  let(:tenant) { create_tenant }
+  let(:user) { create_user(tenant, role: "admin") }
+  let(:member) { create_user(tenant) }
+  let(:Authorization) { "Bearer #{user.api_token}" }
+  let(:upload_file) { Rack::Test::UploadedFile.new(StringIO.new(DamSpecHelpers::PNG), "image/png", original_filename: "up.png") }
+
+  let!(:an_asset) { create_asset(user).tap { _1.add_tag("sermon") } }
+  let(:a_tag) { Dam::Tag.find_by!(name: "sermon", tenant: tenant) }
+  let(:a_collection) { Dam::Collection.create!(name: "Covers", user: user, tenant: tenant, is_public: true).tap { _1.add_asset(an_asset) } }
+  let(:a_smart_folder) { Dam::SmartFolder.create!(name: "Sermons", tag_criteria: "sermon", user: user, tenant: tenant, visibility_level: "global") }
+  let(:a_group) { Dam::Group.create!(name: "Media", owner: user, tenant: tenant).tap { _1.add_member(member) } }
+  let(:a_drop_zone) do
+    Dam::DropZone.create!(name: "Event", owner: user, tenant: tenant).tap do |zone|
+      Dam::DropZoneFile.create!(drop_zone: zone, asset: an_asset, uploaded_by: user, uploaded_at: Time.current)
+    end
+  end
+  let(:a_watched_folder) do
+    Dam::WatchedFolder.create!(name: "Inbox", path: Dir.tmpdir, scan_frequency_value: 5, scan_frequency_unit: "minutes",
+                               max_file_size_bytes: 10.megabytes, tenant: tenant)
+  end
+  let(:a_person) { Dam::FacePerson.create!(name: "Ana", tenant: tenant) }
+  let(:a_face) { Dam::FaceDetection.create!(asset: an_asset, tenant: tenant, bounding_box: { left: 0.1 }) }
+
+  # --- Assets
+  filters = {
+    q: text[string, "Matches names, tags and people"], category: text[string, "image, video, audio or document"],
+    file_type: text[string, "MIME type"], tag: text[string, "Tag name"],
+    "tag_ids[]": text[list(integer), "Assets with any of these tags"],
+    updated_since: text[time, "Only assets changed at or after this time, ordered by updated_at and id. Deletions are not listed."],
+    order: text[string.merge(enum: [ "updated_at,id" ]), "Default: by id"]
+  }
+
+  path "/assets" do
+    endpoint :get, "List assets", id: "listAssets", tag: "Assets", returns: ref(:AssetList), query: paging.merge(filters)
+    endpoint :post, "Upload an asset", id: "createAsset", tag: "Assets", status: 201, returns: ref(:Asset), form: :asset,
+             takes: object({ "asset[name]": string, "asset[file]": { type: :string, format: :binary },
+                             "asset[description]": string, "asset[tag_names][]": list(string) },
+                           optional: [ :"asset[description]", :"asset[tag_names][]" ]) do
+      let(:asset) { { name: "up.png", file: upload_file } }
+    end
+  end
+
+  path "/assets/search" do
+    endpoint :get, "Search assets", id: "searchAssets", tag: "Assets", returns: ref(:AssetList), query: paging.merge(filters)
+  end
+
+  path "/assets/recycle_bin" do
+    endpoint :get, "List assets in the recycle bin", id: "listRecycleBin", tag: "Assets", returns: ref(:AssetList), query: paging do
+      before { an_asset.soft_delete! }
+    end
+  end
+
+  path "/assets/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+
+    endpoint :get, "Show an asset", id: "getAsset", tag: "Assets", returns: ref(:Asset)
+    endpoint :patch, "Change an asset", id: "updateAsset", tag: "Assets", returns: ref(:Asset),
+             takes: object({ asset: object({ name: string, description: string }, optional: [ :name, :description ]) }) do
+      let(:body) { { asset: { name: "new.png" } } }
+    end
+    endpoint :delete, "Delete an asset", id: "deleteAsset", tag: "Assets",
+             returns: object({ message: string, purge_after: time }, optional: [ :purge_after ]),
+             about: "Moves it to the recycle bin when the host has one; purge_after is when it leaves there."
+  end
+
+  {
+    restore: [ :post, "Restore from the recycle bin", "restoreAsset", :Asset ],
+    purge: [ :delete, "Delete permanently from the recycle bin", "purgeAsset", :Message ]
+  }.each do |action, (verb, summary, operation, returned)|
+    path "/assets/{id}/#{action}" do
+      parameter name: :id, in: :path, schema: integer
+      let(:id) { an_asset.tap(&:soft_delete!).id }
+      endpoint verb, summary, id: operation, tag: "Assets", returns: ref(returned)
+    end
+  end
+
+  path "/assets/{id}/stream" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+
+    get "Download or stream the original file" do
+      tags "Assets"
+      operationId "streamAsset"
+      description "Also accepts the token as ?token=. Supports single byte ranges; send the ETag as If-Range to resume a download."
+      produces "application/octet-stream"
+      parameter name: :token, in: :query, required: false, schema: string
+      parameter name: :Range, in: :header, required: false, schema: string
+      parameter name: :"If-Range", in: :header, required: false, schema: string
+
+      { 200 => nil, 206 => "bytes=0-9" }.each do |status, requested|
+        response status.to_s, Rack::Utils::HTTP_STATUS_CODES.fetch(status) do
+          schema type: :string, format: :binary
+          header "ETag", schema: string
+          header "Content-Range", schema: string if requested
+          let(:Range) { requested } if requested
+
+          # Not run_test!, which would parse the file as JSON.
+          it "sends the file" do |example|
+            submit_request(example.metadata)
+            expect(response).to have_http_status(status)
+            expect(response.headers).to include(*example.metadata[:response][:headers].keys)
+          end
+        end
+      end
+      response("401", "Unauthorized") do
+        let(:Authorization) { "" }
+        run_test!
+      end
+      response("416", "Range Not Satisfiable") do
+        let(:Range) { "bytes=99999-" }
+        run_test!
+      end
+    end
+  end
+
+  path "/assets/{id}/add_tag" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    endpoint :post, "Tag an asset", id: "addAssetTag", tag: "Assets", returns: ref(:TaggedAsset), takes: object({ tag_name: string }) do
+      let(:body) { { tag_name: "easter" } }
+    end
+  end
+
+  path "/assets/{id}/remove_tag" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    endpoint :delete, "Remove a tag from an asset", id: "removeAssetTag", tag: "Assets", returns: ref(:TaggedAsset), query: { tag_id: integer }, needs: [ :tag_id ] do
+      let(:tag_id) { a_tag.id }
+    end
+  end
+
+  path "/assets/{id}/derivatives" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    operations = object({ crop: object({ x: integer, y: integer, width: integer, height: integer }).except(:required),
+                          resize: object({ width: integer, height: integer, mode: string }).except(:required),
+                          rotate: object({ degrees: OpenapiSchemas::NUMBER }) }).except(:required)
+    endpoint :post, "Create an edited copy of an image", id: "createAssetDerivative", tag: "Assets", status: 201, returns: ref(:Asset),
+             takes: object({ derivative: object({ name: string, description: string, copy_tags: boolean, derivative_kind: string,
+                                                  output: object({ format: string, quality: integer }).except(:required), operations: },
+                                                optional: [ :name, :description, :copy_tags, :derivative_kind, :output ]) }) do
+      let(:body) { { derivative: { operations: { rotate: { degrees: 90 } } } } }
+    end
+  end
+
+  path "/assets/{id}/lineage" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    relatives = %i[ancestors siblings descendants relatives].index_with { list(ref(:LineageAsset)) }
+    endpoint :get, "List the copies an asset comes from and has", id: "getAssetLineage", tag: "Assets",
+             returns: object({ lineage_id: string, root_asset_id: string, current_asset_id: string, **relatives }) do
+      before { Dam::Asset.last.dup.tap { |copy| copy.file.attach(an_asset.file.blob) }.update!(parent_asset: an_asset, lineage_id: an_asset.id.to_s) }
+    end
+  end
+
+  path "/assets/{id}/generate_poster_frame" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    endpoint :post, "Use a video frame as the thumbnail", id: "generatePosterFrame", tag: "Assets", returns: ref(:TaggedAsset),
+             takes: object({ timestamp: OpenapiSchemas::NUMBER }) do
+      let(:body) { { timestamp: 1.5 } }
+      before do
+        an_asset.file.blob.update!(content_type: "video/mp4", filename: "clip.mp4")
+        allow_any_instance_of(Dam::Asset).to receive(:generate_video_thumbnail)
+      end
+    end
+  end
+
+  { auto_tag: [ "Suggest tags with AI", "autoTagAsset" ], detect_faces: [ "Detect faces", "detectAssetFaces" ] }.each do |action, (summary, operation)|
+    path "/assets/{id}/#{action}" do
+      parameter name: :id, in: :path, schema: integer
+      let(:id) { an_asset.id }
+      endpoint :post, summary, id: operation, tag: "Assets", status: 202, returns: ref(:Message) do
+        before { allow(Dam).to receive(:ai_tagging_enabled?).and_return(true) }
+      end
+    end
+  end
+
+  path "/assets/{id}/faces" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_face.asset_id }
+    endpoint :get, "List detected faces", id: "listAssetFaces", tag: "Assets", returns: object({ faces: list(ref(:Face)) })
+  end
+
+  # --- Tags
+  path "/tags" do
+    endpoint :get, "List tags", id: "listTags", tag: "Tags", query: paging, returns: object({ data: list(ref(:Tag)), meta: ref(:PageMeta) })
+    endpoint :post, "Find or create a tag", id: "createTag", tag: "Tags", status: 201, returns: ref(:Tag),
+             takes: object({ tag: object({ name: string }) }) do
+      let(:body) { { tag: { name: "easter" } } }
+    end
+  end
+
+  path "/tags/popular" do
+    endpoint :get, "List the most used tags", id: "listPopularTags", tag: "Tags", query: { limit: integer }, returns: data(list(ref(:Tag)))
+  end
+
+  path "/tags/search" do
+    endpoint :get, "Search tags", id: "searchTags", tag: "Tags", query: { q: string, limit: integer }, returns: data(list(ref(:Tag)))
+  end
+
+  path "/tags/{id}" do
+    parameter name: :id, in: :path, schema: string, description: "Id or, to show a tag, its name"
+    let(:id) { a_tag.id }
+    endpoint :get, "Show a tag and its assets", id: "getTag", tag: "Tags", query: paging,
+             returns: object({ tag: ref(:Tag), assets: list(ref(:Asset)) })
+    endpoint :delete, "Delete a tag", id: "deleteTag", tag: "Tags", returns: ref(:Message)
+  end
+
+  # --- Collections
+  collection_fields = object({ collection: object({ name: string, description: string, is_public: boolean }, optional: [ :name, :description, :is_public ]) })
+
+  path "/collections" do
+    endpoint :get, "List your collections", id: "listCollections", tag: "Collections", query: paging, returns: data(list(ref(:Collection))) do
+      before { a_collection }
+    end
+    endpoint :post, "Create a collection", id: "createCollection", tag: "Collections", status: 201, returns: data(ref(:Collection)), takes: collection_fields do
+      let(:body) { { collection: { name: "New", is_public: false } } }
+    end
+  end
+
+  path "/collections/public_collections" do
+    endpoint :get, "List public collections", id: "listPublicCollections", tag: "Collections", query: paging, returns: data(list(ref(:Collection))) do
+      before { a_collection }
+    end
+  end
+
+  path "/collections/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_collection.id }
+    endpoint :get, "Show a collection", id: "getCollection", tag: "Collections", returns: data(ref(:Collection))
+    endpoint :patch, "Change a collection", id: "updateCollection", tag: "Collections", returns: data(ref(:Collection)), takes: collection_fields do
+      let(:body) { { collection: { name: "New" } } }
+    end
+    endpoint :delete, "Delete a collection", id: "deleteCollection", tag: "Collections", returns: ref(:Message)
+  end
+
+  { add_asset: [ :post, "Add an asset to a collection", "addCollectionAsset" ],
+    remove_asset: [ :delete, "Remove an asset from a collection", "removeCollectionAsset" ] }.each do |action, (verb, summary, operation)|
+    path "/collections/{id}/#{action}" do
+      parameter name: :id, in: :path, schema: integer
+      let(:id) { a_collection.id }
+      endpoint verb, summary, id: operation, tag: "Collections", query: { asset_id: integer }, needs: [ :asset_id ], returns: ref(:Message) do
+        let(:asset_id) { action == :add_asset ? create_asset(user).id : an_asset.id }
+      end
+    end
+  end
+
+  # --- Smart folders
+  smart_folder_fields = object({ smart_folder: object(
+    { name: string, description: string, tag_criteria: text[string, "Comma-separated tag names"], active: boolean,
+      sort_order: integer, visibility_level: string.merge(enum: %w[personal group global]),
+      match_logic: string.merge(enum: %w[any all]), color: string, pinned_to_sidebar: boolean, group_id: integer,
+      shared_user_ids: list(integer) }
+  ).except(:required) })
+
+  path "/smart_folders" do
+    endpoint :get, "List smart folders", id: "listSmartFolders", tag: "Smart folders", returns: data(list(ref(:SmartFolder))) do
+      before { a_smart_folder }
+    end
+    endpoint :post, "Create a smart folder", id: "createSmartFolder", tag: "Smart folders", status: 201, returns: data(ref(:SmartFolder)), takes: smart_folder_fields do
+      let(:body) { { smart_folder: { name: "New", tag_criteria: "sermon" } } }
+    end
+  end
+
+  path "/smart_folders/sidebar" do
+    endpoint :get, "List recent smart folders", id: "listSidebarSmartFolders", tag: "Smart folders", returns: data(list(ref(:SmartFolder))) do
+      before { a_smart_folder }
+    end
+  end
+
+  path "/smart_folders/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_smart_folder.id }
+    endpoint :get, "Show a smart folder", id: "getSmartFolder", tag: "Smart folders", returns: data(ref(:SmartFolder))
+    endpoint :patch, "Change a smart folder", id: "updateSmartFolder", tag: "Smart folders", returns: data(ref(:SmartFolder)), takes: smart_folder_fields do
+      let(:body) { { smart_folder: { name: "New" } } }
+    end
+    endpoint :delete, "Delete a smart folder", id: "deleteSmartFolder", tag: "Smart folders", returns: ref(:Message)
+  end
+
+  path "/smart_folders/{id}/assets" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_smart_folder.id }
+    endpoint :get, "List a smart folder's assets", id: "listSmartFolderAssets", tag: "Smart folders",
+             query: filters.slice(:category), returns: object({ data: list(ref(:AssetResource)), included: list(ref(:Tag)) })
+  end
+
+  %w[pin unpin].each do |action|
+    path "/smart_folders/{id}/#{action}" do
+      parameter name: :id, in: :path, schema: integer
+      let(:id) { a_smart_folder.id }
+      endpoint :post, "#{action.capitalize} a smart folder", id: "#{action}SmartFolder", tag: "Smart folders", returns: data(ref(:SmartFolder))
+    end
+  end
+
+  # --- Groups
+  group_fields = object({ group: object({ name: string, description: string, active: boolean }).except(:required) })
+
+  path "/groups" do
+    endpoint :get, "List groups", id: "listGroups", tag: "Groups", returns: data(list(ref(:GroupResource))) do
+      before { a_group }
+    end
+    endpoint :post, "Create a group", id: "createGroup", tag: "Groups", status: 201, returns: ref(:Group), takes: group_fields do
+      let(:body) { { group: { name: "New" } } }
+    end
+  end
+
+  path "/groups/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_group.id }
+    endpoint :get, "Show a group and its members", id: "getGroup", tag: "Groups", returns: ref(:Group)
+    endpoint :patch, "Change a group", id: "updateGroup", tag: "Groups", returns: ref(:Group), takes: group_fields do
+      let(:body) { { group: { name: "New" } } }
+    end
+    endpoint :delete, "Delete a group", id: "deleteGroup", tag: "Groups", status: 204
+  end
+
+  { add_member: [ :post, "Add a group member", "addGroupMember", { user_id: integer, role: string } ],
+    remove_member: [ :delete, "Remove a group member", "removeGroupMember", { user_id: integer } ] }.each do |action, (verb, summary, operation, query)|
+    path "/groups/{id}/#{action}" do
+      parameter name: :id, in: :path, schema: integer
+      let(:id) { a_group.id }
+      endpoint verb, summary, id: operation, tag: "Groups", query: query, needs: [ :user_id ], returns: ref(:Group) do
+        let(:user_id) { member.id }
+      end
+    end
+  end
+
+  # --- Drop zones
+  drop_zone_fields = object({ drop_zone: object({ name: string, description: string, is_active: boolean, preset_tags: list(string),
+                                                  settings: any, accepted_file_types: list(string) }).except(:required) })
+  saved_drop_zone = object({ drop_zone: ref(:DropZone), message: string })
+
+  path "/drop_zones" do
+    endpoint :get, "List drop zones you own or follow", id: "listDropZones", tag: "Drop zones",
+             returns: object({ drop_zones: list(ref(:DropZone)), meta: object({ total: integer, owned: integer, subscribed: integer }) }) do
+      before { a_drop_zone }
+    end
+    endpoint :post, "Create a drop zone", id: "createDropZone", tag: "Drop zones", status: 201, returns: saved_drop_zone, takes: drop_zone_fields do
+      let(:body) { { drop_zone: { name: "New" } } }
+    end
+  end
+
+  path "/drop_zones/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_drop_zone.id }
+    endpoint :get, "Show a drop zone", id: "getDropZone", tag: "Drop zones",
+             returns: object({ drop_zone: ref(:DropZone), recent_files: list(ref(:DropZoneFile)) })
+    endpoint :patch, "Change a drop zone", id: "updateDropZone", tag: "Drop zones", returns: saved_drop_zone, takes: drop_zone_fields do
+      let(:body) { { drop_zone: { name: "New" } } }
+    end
+    endpoint :delete, "Delete a drop zone", id: "deleteDropZone", tag: "Drop zones", returns: ref(:Message)
+  end
+
+  path "/drop_zones/{id}/subscribe" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_drop_zone.id }
+    subscription = object({ id: integer, drop_zone_id: integer, user_id: integer, notification_preferences: any, subscribed_at: time })
+    endpoint :post, "Follow a drop zone", id: "subscribeToDropZone", tag: "Drop zones", returns: object({ subscription: subscription, message: string })
+  end
+
+  path "/drop_zones/{id}/unsubscribe" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_drop_zone.id }
+    endpoint :delete, "Stop following a drop zone", id: "unsubscribeFromDropZone", tag: "Drop zones", returns: ref(:Message)
+  end
+
+  path "/drop_zones/{id}/files" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_drop_zone.id }
+    endpoint :get, "List a drop zone's files", id: "listDropZoneFiles", tag: "Drop zones", query: paging,
+             returns: object({ files: list(ref(:DropZoneFile)), meta: object({ total: integer, page: integer, per_page: integer, total_pages: integer }) })
+  end
+
+  path "/drop_zones/{id}/upload" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_drop_zone.id }
+    endpoint :post, "Upload a file to a drop zone", id: "uploadToDropZone", tag: "Drop zones", form: :file,
+             takes: object({ file: { type: :string, format: :binary } }),
+             returns: object({ uploaded_files: list(ref(:DropZoneFile)), message: string, errors: list(string) }) do
+      let(:file) { upload_file }
+    end
+  end
+
+  # --- Watched folders
+  watched_folder_fields = object({ watched_folder: object(
+    { name: string, path: string, scan_frequency_value: integer, scan_frequency_unit: string.merge(enum: %w[minutes hours days]),
+      active: boolean, max_file_size_bytes: integer, auto_tags: string }
+  ).except(:required) })
+
+  path "/watched_folders" do
+    endpoint :get, "List watched folders", id: "listWatchedFolders", tag: "Watched folders", returns: list(ref(:WatchedFolder)) do
+      before { a_watched_folder }
+    end
+    endpoint :post, "Create a watched folder", id: "createWatchedFolder", tag: "Watched folders", status: 201, returns: ref(:WatchedFolder), takes: watched_folder_fields do
+      let(:body) do
+        { watched_folder: { name: "New", path: Dir.tmpdir, scan_frequency_value: 5, scan_frequency_unit: "minutes", max_file_size_bytes: 10.megabytes } }
+      end
+    end
+  end
+
+  path "/watched_folders/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_watched_folder.id }
+    endpoint :get, "Show a watched folder", id: "getWatchedFolder", tag: "Watched folders", returns: ref(:WatchedFolder)
+    endpoint :patch, "Change a watched folder", id: "updateWatchedFolder", tag: "Watched folders", returns: ref(:WatchedFolder), takes: watched_folder_fields do
+      let(:body) { { watched_folder: { name: "New" } } }
+    end
+    endpoint :delete, "Delete a watched folder", id: "deleteWatchedFolder", tag: "Watched folders", status: 204
+  end
+
+  path "/watched_folders/{id}/scan_now" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_watched_folder.id }
+    endpoint :post, "Scan a watched folder now", id: "scanWatchedFolder", tag: "Watched folders", returns: ref(:Message)
+  end
+
+  path "/watched_folders/{id}/scan_history" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_watched_folder.id }
+    endpoint :get, "List a watched folder's scans", id: "listWatchedFolderScans", tag: "Watched folders", returns: list(ref(:FolderScan)) do
+      before { a_watched_folder.folder_scans.create!(tenant: tenant, started_at: 1.minute.ago, status: "completed", files_found: 2, files_processed: 2) }
+    end
+  end
+
+  path "/watched_folders/{id}/notifications" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_watched_folder.id }
+    endpoint :get, "List a watched folder's notifications", id: "listWatchedFolderNotifications", tag: "Watched folders",
+             returns: object({ notifications: list(ref(:WatchedFolderNotification)), unread_count: integer }) do
+      before { Dam::WatchFolderNotification.create_scan_completed(a_watched_folder, 2, 0) }
+    end
+  end
+
+  # --- Faces
+  person_fields = object({ name: string, thumbnail_asset_id: integer }, optional: [ :thumbnail_asset_id ])
+
+  path "/face_people" do
+    endpoint :get, "List people", id: "listFacePeople", tag: "Faces", query: { q: string, limit: integer }, returns: data(list(ref(:FacePerson))) do
+      before { a_person }
+    end
+    endpoint :post, "Create a person", id: "createFacePerson", tag: "Faces", status: 201, returns: ref(:FacePerson), takes: person_fields do
+      let(:body) { { name: "Eva" } }
+    end
+  end
+
+  path "/face_people/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_person.id }
+    endpoint :get, "Show a person", id: "getFacePerson", tag: "Faces", returns: ref(:FacePerson)
+    endpoint :patch, "Change a person", id: "updateFacePerson", tag: "Faces", returns: ref(:FacePerson), takes: person_fields do
+      let(:body) { { name: "Eva" } }
+    end
+    endpoint :delete, "Delete a person", id: "deleteFacePerson", tag: "Faces", status: 204
+  end
+
+  path "/face_detections/{id}/identify" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_face.id }
+    endpoint :put, "Say who a face is", id: "identifyFace", tag: "Faces", takes: object({ person_id: integer }),
+             returns: object({ id: integer, person_id: integer, person_name: string }) do
+      let(:body) { { person_id: a_person.id } }
+    end
+  end
+end

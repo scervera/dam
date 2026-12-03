@@ -401,7 +401,7 @@ module Dam::Api
       def remove_tag
         authorize @asset, :tag?
         tag = Dam::Tag.find(params[:tag_id])
-        @asset.tags.delete(tag)
+        @asset.asset_tags.where(tag: tag).destroy_all # not tags.delete, which skips callbacks
 
         reloaded_asset = @asset.reload
 
@@ -503,58 +503,35 @@ module Dam::Api
           return
         end
 
-        # Set CORS headers for video streaming
+        blob = @asset.file.blob
+        etag = %("#{Digest::SHA256.hexdigest("#{blob.id}:#{blob.checksum}")[0, 32]}")
+        range = requested_byte_range(blob, etag)
+
         response.headers["Access-Control-Allow-Origin"] = "*"
         response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Origin, Content-Type, Accept, Authorization, X-Requested-With, Range"
-        response.headers["Access-Control-Expose-Headers"] = "Content-Range, Accept-Ranges, Content-Length"
+        response.headers["Access-Control-Allow-Headers"] = "Origin, Content-Type, Accept, Authorization, X-Requested-With, Range, If-Range"
+        response.headers["Access-Control-Expose-Headers"] = "Content-Range, Accept-Ranges, Content-Length, ETag"
         response.headers["Accept-Ranges"] = "bytes"
 
-        # Get the file data
-
-        file_data = @asset.file.download
-
-        # Determine disposition based on content type
-        is_video = @asset.file.content_type&.start_with?("video/")
-        is_audio = @asset.file.content_type&.start_with?("audio/")
-        disposition = (is_video || is_audio) ? "inline" : "attachment"
-
-        # Handle range requests for video streaming
-        if request.headers["Range"].present?
-          range_header = request.headers["Range"]
-          file_size = file_data.bytesize
-
-          # Parse range header (e.g., "bytes=0-1023")
-          if range_header =~ /bytes=(\d+)-(\d*)/
-            start_byte = $1.to_i
-            end_byte = $2.present? ? $2.to_i : file_size - 1
-            end_byte = [ end_byte, file_size - 1 ].min
-
-            content_length = end_byte - start_byte + 1
-            response.headers["Content-Range"] = "bytes #{start_byte}-#{end_byte}/#{file_size}"
-            response.headers["Content-Length"] = content_length.to_s
-            response.headers["Content-Type"] = @asset.file.content_type
-            response.status = 206 # Partial Content
-
-            send_data file_data[start_byte..end_byte],
-                      filename: @asset.name,
-                      type: @asset.file.content_type,
-                      disposition: disposition,
-                      status: 206
-            return
-          end
+        if range == :unsatisfiable
+          response.headers["Content-Range"] = "bytes */#{blob.byte_size}"
+          head :range_not_satisfiable
+          return
         end
 
-        # Full file response
+        # Reads the first chunk now, so a missing file is an error response, not a cut-off one.
+        body = blob_chunks(blob, range || (0...blob.byte_size))
 
-        response.headers["Content-Type"] = @asset.file.content_type
-        response.headers["Content-Disposition"] = "#{disposition}; filename=\"#{@asset.name}\""
-        response.headers["Content-Length"] = file_data.bytesize.to_s
-
-        send_data file_data,
-                  filename: @asset.name,
-                  type: @asset.file.content_type,
-                  disposition: disposition
+        if range
+          response.status = :partial_content
+          response.headers["Content-Range"] = "bytes #{range.begin}-#{range.end}/#{blob.byte_size}"
+        end
+        response.headers["ETag"] = etag
+        response.headers["Content-Length"] = (range ? range.size : blob.byte_size).to_s
+        inline = blob.content_type.to_s.start_with?("video/", "audio/")
+        send_file_headers!(type: blob.content_type || "application/octet-stream",
+                           disposition: inline ? "inline" : "attachment", filename: @asset.name)
+        self.response_body = body
       rescue => e
         Rails.logger.error "Error streaming asset #{@asset.id}: #{e.message}"
         Rails.logger.error e.backtrace.first(10).join("\n")
@@ -562,6 +539,36 @@ module Dam::Api
       end
 
       private
+
+      STREAM_CHUNK_SIZE = 5.megabytes
+      private_constant :STREAM_CHUNK_SIZE
+
+      # The Range to serve, :unsatisfiable, or nil for the whole file (no usable Range header,
+      # several ranges, or If-Range names another version of the file).
+      def requested_byte_range(blob, etag)
+        if_range = request.headers["If-Range"]
+        return if if_range.present? && if_range != etag
+
+        ranges = Rack::Utils.get_byte_ranges(request.headers["Range"], blob.byte_size)
+        return :unsatisfiable if ranges == []
+
+        ranges.first if ranges&.one?
+      end
+
+      # Enumerates the bytes in chunks, so only one chunk is in memory at a time.
+      def blob_chunks(blob, range)
+        last = range.exclude_end? ? range.end - 1 : range.end
+        offsets = range.begin.step(last, STREAM_CHUNK_SIZE)
+        read = ->(offset) { blob.download_chunk(offset..[ offset + STREAM_CHUNK_SIZE - 1, last ].min) }
+        first_chunk = read.call(range.begin) if range.begin <= last
+
+        Enumerator.new do |chunks|
+          offsets.each do |offset|
+            chunks << (first_chunk || read.call(offset))
+            first_chunk = nil
+          end
+        end
+      end
 
       def suggested_matches_for(face_detection)
         return [] unless face_detection.face_engine_id.present?
@@ -589,6 +596,8 @@ module Dam::Api
       def list_assets_scope(pagination = nil)
         assets = build_assets_scope
         assets = apply_asset_filters(assets)
+        assets = apply_sync_order(assets)
+        return nil unless assets
 
         # Preload tags in a separate query so tag filter joins do not limit association tags.
         assets = assets.preload(
@@ -602,6 +611,22 @@ module Dam::Api
         pagination ||= pagination_params
         return nil unless pagination
         assets.page(pagination[:page]).per(pagination[:per_page])
+      end
+
+      # ?updated_since=<ISO 8601> keeps assets changed at or after that time, oldest change
+      # first; ?order=updated_at,id gives that order without the filter. Otherwise by id, so
+      # pages never overlap. Renders an error and returns nil for invalid values.
+      def apply_sync_order(assets)
+        if params[:order].present? && params[:order] != "updated_at,id"
+          render_error("Invalid order parameter (supported: updated_at,id)", :bad_request)
+          return nil
+        end
+        return assets.order(params[:order].present? ? [ :updated_at, :id ] : :id) if params[:updated_since].blank?
+
+        assets.where(updated_at: Time.iso8601(params[:updated_since].to_s)..).order(:updated_at, :id)
+      rescue ArgumentError
+        render_error("Invalid updated_since parameter (use ISO 8601, e.g. 2026-01-31T12:00:00Z)", :bad_request)
+        nil
       end
 
       def build_assets_scope
@@ -785,7 +810,7 @@ module Dam::Api
       end
 
       def cacheable_asset_list_request?
-        asset_list_cache_ttl_seconds > 0 && params[:ts].blank?
+        asset_list_cache_ttl_seconds > 0 && params[:ts].blank? && params[:updated_since].blank?
       end
 
       def asset_list_cache_mode
@@ -813,7 +838,8 @@ module Dam::Api
           "q=#{params[:q].to_s.strip}",
           "tag=#{params[:tag]}",
           "tag_ids=#{tag_ids_part}",
-          "file_type=#{params[:file_type]}"
+          "file_type=#{params[:file_type]}",
+          "order=#{params[:order]}"
         ]
         Digest::SHA256.hexdigest(parts.join("&"))[0, 24]
       end
@@ -1011,6 +1037,9 @@ module Dam::Api
           end
         end
       end
+
+      # Lets add-ons extend this controller: ActiveSupport.on_load(:dam_assets_controller) { ... }
+      ActiveSupport.run_load_hooks(:dam_assets_controller, self)
     end
   end
 end

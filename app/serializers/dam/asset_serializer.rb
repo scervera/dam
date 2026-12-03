@@ -5,6 +5,7 @@ module Dam
   class AssetSerializer
     include JSONAPI::Serializer
     include Dam::FlatSerialization
+    include Dam::AssetExtensions
 
     set_type :asset
 
@@ -12,6 +13,9 @@ module Dam
                :filename, :visibility_level, :created_at, :updated_at,
                :image_width, :image_height, :exif_data, :auto_imported, :original_path
 
+    # Of the original file. The checksum is the base64 MD5 Active Storage keeps (nil if unknown).
+    attribute(:checksum) { |asset| asset.file.blob&.checksum }
+    attribute(:byte_size) { |asset| asset.file.blob&.byte_size }
     attribute(:file_url) { |asset| AssetUrls.file_url(asset) }
     attribute(:download_url) { |asset| AssetUrls.download_url(asset) }
     attribute(:thumbnail_url) { |asset| AssetUrls.thumbnail_url(asset) }
