@@ -90,6 +90,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_194207) do
     t.index [ "tenant_id", "created_at" ], name: "index_dam_assets_on_tenant_id_and_created_at"
     t.index [ "tenant_id", "deleted_at", "created_at" ], name: "index_dam_assets_on_tenant_id_and_deleted_at_and_created_at"
     t.index [ "tenant_id", "lineage_id" ], name: "index_dam_assets_on_tenant_id_and_lineage_id"
+    t.index [ "tenant_id", "updated_at", "id" ], name: "index_dam_assets_on_tenant_id_and_updated_at_and_id"
     t.index [ "tenant_id" ], name: "index_dam_assets_on_tenant_id"
     t.index [ "user_id" ], name: "index_dam_assets_on_user_id"
     t.index [ "visibility_level" ], name: "index_dam_assets_on_visibility_level"

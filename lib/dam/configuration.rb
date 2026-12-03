@@ -14,6 +14,13 @@ module Dam
   # Side effects the host may care about are published as ActiveSupport::Notifications
   # events instead of settings (see Dam.instrument):
   #   "asset_created.dam"     payload { asset: }  after an asset is created and committed
+  #   "asset_updated.dam"     payload { asset: }  after an asset, its tags or its files change,
+  #                                               or it is restored from the recycle bin
+  #   "asset_deleted.dam"     payload { asset: }  after an asset is moved to the recycle bin,
+  #                                               and again when its row is deleted
+  #                                               (asset.destroyed?); can repeat
+  #   "collection_changed.dam"  payload { collection: }  after a collection or its membership
+  #                                               changes, or it is deleted (destroyed?)
   #   "asset_destroying.dam"  payload { asset: }  before an asset row is deleted; remove
   #                                               rows that reference it (errors abort)
   #   "ai_usage.dam"          payload { tenant:, input_tokens:, output_tokens:, provider:,
@@ -65,6 +72,12 @@ module Dam
     # ->(user) { Hash } and ->(tenant) { Hash }: how an asset's user and tenant appear in
     # asset responses.
     attr_accessor :serialize_user, :serialize_tenant
+
+    # Array of ->(asset) { Hash }: extra attributes for every asset in API responses. A key
+    # the DAM already uses replaces its value. List responses are cached and shared between
+    # users, so the result must depend on the asset only.
+    #   config.asset_serializer_extensions << ->(asset) { { rating: Rating.for(asset) } }
+    attr_accessor :asset_serializer_extensions
 
     # -> { String }: prefix of the per-tenant AWS Rekognition face collections
     # ("<prefix>-tenant-<id>").
@@ -120,6 +133,7 @@ module Dam
       @storage_service_for = ->(_kind) { nil }
       @serialize_user = ->(user) { { id: user.id } }
       @serialize_tenant = ->(tenant) { { id: tenant.id } }
+      @asset_serializer_extensions = []
       @face_collection_prefix = -> { ENV.fetch("AWS_REKOGNITION_COLLECTION_ID", "dam-faces") }
       @ai_request_wrapper = ->(&request) { request.call }
       @ai_retryable_errors = []
@@ -175,9 +189,22 @@ module Dam
       ENV.fetch("DAM_FACE_DETECTION_ENABLED", "false").to_s.downcase.in?(%w[true 1 yes])
     end
 
+    # Optional features add-ons provide, for the host to report to API clients:
+    #   Dam.feature_flags[:desktop_sync] = true
+    def feature_flags
+      @feature_flags ||= {}
+    end
+
     # Publishes a DAM event ("#{name}.dam") to ActiveSupport::Notifications subscribers.
     def instrument(name, payload = {}, &block)
       ActiveSupport::Notifications.instrument("#{name}.dam", payload, &block)
+    end
+
+    # Like instrument, for changes that are already committed: a failing subscriber is logged.
+    def announce(name, payload)
+      instrument(name, payload)
+    rescue StandardError => e
+      Rails.logger.error "#{name}.dam subscriber failed: #{e.message}"
     end
   end
 end

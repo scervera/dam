@@ -24,6 +24,7 @@ module Dam
     belongs_to :import_scan, required: false, class_name: "Dam::FolderScan", foreign_key: "import_scan_id"
     has_many :asset_tags, class_name: "Dam::AssetTag", dependent: :destroy
     has_many :tags, through: :asset_tags, class_name: "Dam::Tag"
+    has_many :collection_assets, class_name: "Dam::CollectionAsset", dependent: :destroy
     has_many :face_detections, class_name: "Dam::FaceDetection", dependent: :destroy
 
     # DropZone relationships
@@ -48,6 +49,8 @@ module Dam
     after_create_commit :enqueue_ai_auto_tagging
     after_create_commit :enqueue_face_detection
     after_create_commit :announce_created
+    after_update_commit :announce_updated
+    after_destroy_commit :announce_deleted
 
     # Safari bug fix: Override filename if it matches Safari's tempImage pattern
     after_create_commit :fix_safari_filename
@@ -220,12 +223,19 @@ module Dam
       Rails.logger.error "Failed to enqueue face detection for asset #{id}: #{e.message}"
     end
 
-    # Publishes "asset_created.dam" (e.g. for usage metering). A failing subscriber is
-    # logged; the asset is already committed.
+    # Publishes "asset_created.dam" (e.g. for usage metering).
     def announce_created
-      Dam.instrument("asset_created", asset: self)
-    rescue StandardError => e
-      Rails.logger.error "asset_created.dam subscriber failed for asset #{id}: #{e.message}"
+      Dam.announce("asset_created", asset: self)
+    end
+
+    # An asset in the recycle bin is deleted as far as API clients can tell, so any change to
+    # it is announced as a deletion. Restoring it is announced as an update.
+    def announce_updated
+      deleted_at ? announce_deleted : Dam.announce("asset_updated", asset: self)
+    end
+
+    def announce_deleted
+      Dam.announce("asset_deleted", asset: self)
     end
 
     # Publishes "asset_destroying.dam" before the row is deleted. Errors abort the destroy.
@@ -369,6 +379,11 @@ module Dam
 
         movie.screenshot(temp_thumbnail.path, { seek_time: time, resolution: "1280x720" })
 
+        # Store video dimensions for details display (e.g. 1920x1080, 720p)
+        if movie.width.to_i.positive? && movie.height.to_i.positive? && has_attribute?(:video_width)
+          update_columns(video_width: movie.width.to_i, video_height: movie.height.to_i, updated_at: Time.current)
+        end
+
         thumbnail.purge if thumbnail.attached?
 
         thumbnail.attach(
@@ -377,11 +392,6 @@ module Dam
         content_type: "image/jpeg",
         service_name: Dam.config.storage_service_for.call("derivative")
         )
-
-        # Store video dimensions for details display (e.g. 1920x1080, 720p)
-        if movie.width.to_i.positive? && movie.height.to_i.positive? && has_attribute?(:video_width)
-          update_columns(video_width: movie.width.to_i, video_height: movie.height.to_i)
-        end
 
         Rails.logger.info "Generated video thumbnail for asset #{id} at timestamp #{time}s (1280x720)"
       rescue => e
@@ -417,7 +427,7 @@ module Dam
         begin
           require "vips"
           img = Vips::Image.new_from_file(temp_file.path, access: :sequential)
-          update_columns(image_width: img.width, image_height: img.height)
+          update_columns(image_width: img.width, image_height: img.height, updated_at: Time.current)
           Rails.logger.info "Set image dimensions from file for asset #{id}: #{img.width}x#{img.height}"
         rescue => e
           Rails.logger.warn "Could not read image dimensions for asset #{id}: #{e.message}"
@@ -545,7 +555,7 @@ module Dam
           end
 
           if extracted_data.any?
-            update_column(:exif_data, extracted_data.to_json)
+            update_columns(exif_data: extracted_data.to_json, updated_at: Time.current)
           end
           # Set dimensions from file when missing (client may not have sent them; works for all image formats)
           set_dimensions_from_mini_exiftool!(temp_file.path)
@@ -581,7 +591,7 @@ module Dam
       w = exif.respond_to?(:image_width) && exif.image_width.present? ? exif.image_width.to_i : nil
       h = exif.respond_to?(:image_height) && exif.image_height.present? ? exif.image_height.to_i : nil
       return unless w.to_i.positive? && h.to_i.positive?
-      update_columns(image_width: w, image_height: h)
+      update_columns(image_width: w, image_height: h, updated_at: Time.current)
       Rails.logger.info "Set image dimensions from ExifTool for asset #{id}: #{w}x#{h}"
     end
 

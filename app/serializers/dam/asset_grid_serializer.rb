@@ -3,12 +3,16 @@ module Dam
   class AssetGridSerializer
     include JSONAPI::Serializer
     include Dam::FlatSerialization
+    include Dam::AssetExtensions
 
     set_type :asset
 
     attributes :id, :name, :file_size, :created_at, :updated_at, :deleted_at,
                :purge_after, :user_id, :exif_data, :image_width, :image_height
 
+    # Of the original file. The checksum is the base64 MD5 Active Storage keeps (nil if unknown).
+    attribute(:checksum) { |asset| asset.file.blob&.checksum }
+    attribute(:byte_size) { |asset| asset.file.blob&.byte_size }
     attribute(:file_url) { |asset| AssetUrls.file_url(asset) }
     attribute(:download_url) { |asset| AssetUrls.download_url(asset) }
     attribute(:thumbnail_url) { |asset| AssetUrls.thumbnail_url(asset) }
