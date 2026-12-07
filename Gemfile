@@ -14,5 +14,5 @@ group :development, :test do
   # exercise every adapter.
   gem "anthropic", "~> 2.13"
   gem "ruby-openai", "~> 7.0"
-  gem "webmock", "~> 3.23"
+  gem "webmock", "~> 4.1"
 end
