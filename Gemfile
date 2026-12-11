@@ -12,7 +12,7 @@ group :development, :test do
 
   # AI provider SDKs are optional at runtime (hosts add the one they use); the specs
   # exercise every adapter.
-  gem "anthropic", "~> 2.13"
+  gem "anthropic", "~> 2.18"
   gem "ruby-openai", "~> 7.0"
   gem "webmock", "~> 3.23"
 end
