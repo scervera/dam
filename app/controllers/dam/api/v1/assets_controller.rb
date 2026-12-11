@@ -3,10 +3,11 @@ require "set"
 module Dam::Api
   module V1
     class AssetsController < BaseController
-      before_action :set_asset, only: [ :show, :update, :destroy, :add_tag, :remove_tag, :auto_tag, :detect_faces, :faces, :generate_poster_frame, :stream, :derivatives, :lineage ]
+      before_action :set_asset, only: [ :show, :update, :destroy, :add_tag, :remove_tag, :auto_tag, :detect_faces, :faces, :generate_poster_frame, :stream, :stream_url, :derivatives, :lineage ]
       before_action :set_recycle_asset, only: [ :restore, :purge ]
       before_action :require_user_or_admin, only: [ :create, :update, :destroy, :restore, :purge, :recycle_bin, :generate_poster_frame, :derivatives ]
-      # Allow stream endpoint to work with optional authentication (for video element compatibility)
+      # The stream endpoint authenticates itself (authenticate_user_for_stream): with the
+      # Authorization header, or with a stream token from GET /assets/:id/stream_url.
       skip_before_action :authenticate_user!, only: [ :stream ], raise: false
       skip_before_action :set_default_format, only: [ :stream ], raise: false # Don't force JSON for video streaming
       skip_before_action :ensure_api_tenant_context, only: [ :stream ], raise: false # Set by authenticate_user_for_stream
@@ -495,6 +496,18 @@ module Dam::Api
         end
       end
 
+      # GET /assets/:id/stream_url: a short-lived URL that streams this asset's file, for
+      # <video> and <audio> elements, which can't send an Authorization header. Either a
+      # presigned storage URL or /assets/:id/stream?st=<stream token>; never the login token.
+      def stream_url
+        authorize @asset, :download?
+        return render_error("File not attached", :not_found) unless @asset.file.attached?
+
+        response.cache_control.replace(private: true, no_store: true)
+        result = Dam::AssetUrls.stream_url_for(@asset, current_user)
+        render_success(result.merge(expires_at: result[:expires_at].iso8601))
+      end
+
       def stream
         authorize @asset, :download?
 
@@ -507,10 +520,7 @@ module Dam::Api
         etag = %("#{Digest::SHA256.hexdigest("#{blob.id}:#{blob.checksum}")[0, 32]}")
         range = requested_byte_range(blob, etag)
 
-        response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Origin, Content-Type, Accept, Authorization, X-Requested-With, Range, If-Range"
-        response.headers["Access-Control-Expose-Headers"] = "Content-Range, Accept-Ranges, Content-Length, ETag"
+        set_stream_cors_headers
         response.headers["Accept-Ranges"] = "bytes"
 
         if range == :unsatisfiable
@@ -532,6 +542,8 @@ module Dam::Api
         send_file_headers!(type: blob.content_type || "application/octet-stream",
                            disposition: inline ? "inline" : "attachment", filename: @asset.name)
         self.response_body = body
+      rescue Pundit::NotAuthorizedError
+        raise
       rescue => e
         Rails.logger.error "Error streaming asset #{@asset.id}: #{e.message}"
         Rails.logger.error e.backtrace.first(10).join("\n")
@@ -542,6 +554,29 @@ module Dam::Api
 
       STREAM_CHUNK_SIZE = 5.megabytes
       private_constant :STREAM_CHUNK_SIZE
+
+      # The URL may carry a stream token: keep it out of Referer headers and caches.
+      def harden_stream_response
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.cache_control.replace(private: true, no_store: true)
+      end
+
+      # CORS only for the origins in Dam.config.stream_allowed_origins.
+      def set_stream_cors_headers
+        origin = request.headers["Origin"]
+        response.headers["Vary"] = [ response.headers["Vary"], "Origin" ].compact_blank.join(", ")
+        return unless origin.present? && stream_origin_allowed?(origin)
+
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Origin, Content-Type, Accept, Authorization, X-Requested-With, Range, If-Range"
+        response.headers["Access-Control-Expose-Headers"] = "Content-Range, Accept-Ranges, Content-Length, ETag"
+      end
+
+      def stream_origin_allowed?(origin)
+        allowed = Dam.config.stream_allowed_origins
+        allowed.respond_to?(:call) ? allowed.call(origin) : Array(allowed).include?(origin)
+      end
 
       # The Range to serve, :unsatisfiable, or nil for the whole file (no usable Range header,
       # several ranges, or If-Range names another version of the file).
@@ -862,19 +897,45 @@ module Dam::Api
         Rails.cache.write(asset_list_cache_key(pagination), payload, expires_in: asset_list_cache_ttl_seconds.seconds)
       end
 
-      # <video> elements can't send an Authorization header, so the stream endpoint also
-      # accepts the token as ?token=. A valid token is required.
+      # Authenticates GET /assets/:id/stream, in this order:
+      #   ?st=<stream token>     from GET /assets/:id/stream_url; only for that asset
+      #   Authorization: Bearer  the login token, via Dam.config.authenticate_token
+      #   ?token=<login token>   only with Dam.config.accept_session_token_in_query (deprecated)
       def authenticate_user_for_stream
-        token = request.headers["Authorization"]&.delete_prefix("Bearer ") || params[:token]
-        user = Dam.config.authenticate_token.call(token) if token.present?
+        harden_stream_response
+        user, tenant = params[:st].present? ? stream_token_credentials : session_token_credentials
         return render_error("Authentication required", :unauthorized) unless user
-
-        tenant = Dam.config.tenant_for_request.call(user, request)
         return render_error("Tenant not found", :not_found) unless tenant
 
         @current_user = user
         Dam.current_user = user
         Dam.current_tenant = tenant
+      end
+
+      # [user, tenant] for a valid stream token issued for this asset, or nil. The asset is
+      # then looked up in the token's tenant, so it must also belong to that tenant.
+      def stream_token_credentials
+        claims = Dam::StreamToken.verify(params[:st])
+        return unless claims && claims.asset_id.to_s == params[:id].to_s
+
+        tenant = Dam.tenant_class.find_by(id: claims.tenant_id)
+        user = Dam.config.stream_token_user.call(claims.user_id, tenant) if tenant
+        [ user, tenant ] if user
+      end
+
+      def session_token_credentials
+        token = request.headers["Authorization"]&.delete_prefix("Bearer ").presence
+        token ||= deprecated_query_token
+        user = Dam.config.authenticate_token.call(token) if token
+        [ user, Dam.config.tenant_for_request.call(user, request) ] if user
+      end
+
+      def deprecated_query_token
+        return unless params[:token].present? && Dam.config.accept_session_token_in_query
+
+        Rails.logger.warn "[DEPRECATION] DAM: a login token in ?token= authenticated GET /assets/#{params[:id]}/stream. " \
+                          "Use GET /assets/:id/stream_url, then turn off config.accept_session_token_in_query."
+        params[:token]
       end
 
       def set_asset

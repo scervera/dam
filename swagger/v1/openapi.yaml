@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.4.0
+  version: 0.5.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -377,6 +377,44 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+  "/assets/{id}/stream_url":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    get:
+      summary: Get a short-lived URL that streams the original file
+      tags:
+      - Assets
+      operationId: getAssetStreamUrl
+      description: For <video> and <audio> elements, which can't send an Authorization
+        header. The URL is either a presigned storage URL or GET /assets/{id}/stream?st=<stream
+        token>, valid until expires_at and only for this asset. Fetch a new one when
+        it expires.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                required:
+                - url
+                - expires_at
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/assets/{id}/stream":
     parameters:
     - name: id
@@ -389,14 +427,17 @@ paths:
       tags:
       - Assets
       operationId: streamAsset
-      description: Also accepts the token as ?token=. Supports single byte ranges;
-        send the ETag as If-Range to resume a download.
+      description: Authenticate with the Authorization header, or with ?st=, the stream
+        token in a URL from GET /assets/{id}/stream_url (for <video> and <audio> elements).
+        A login token in ?token= is rejected unless the host turns on accept_session_token_in_query.
+        Supports single byte ranges; send the ETag as If-Range to resume a download.
       parameters:
-      - name: token
+      - name: st
         in: query
         required: false
         schema:
           type: string
+        description: Stream token for this asset, from GET /assets/{id}/stream_url
       - name: Range
         in: header
         required: false
@@ -2708,7 +2749,8 @@ components:
           nullable: true
         download_url:
           type: string
-          description: The authenticated stream endpoint
+          description: The stream endpoint; needs the Authorization header. Browsers
+            use GET /assets/{id}/stream_url
         thumbnail_url:
           type: string
           nullable: true
@@ -2856,7 +2898,8 @@ components:
               nullable: true
             download_url:
               type: string
-              description: The authenticated stream endpoint
+              description: The stream endpoint; needs the Authorization header. Browsers
+                use GET /assets/{id}/stream_url
             thumbnail_url:
               type: string
               nullable: true
@@ -3014,7 +3057,8 @@ components:
               nullable: true
             download_url:
               type: string
-              description: The authenticated stream endpoint
+              description: The stream endpoint; needs the Authorization header. Browsers
+                use GET /assets/{id}/stream_url
             thumbnail_url:
               type: string
               nullable: true

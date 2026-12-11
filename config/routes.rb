@@ -15,6 +15,7 @@ Dam::Engine.routes.draw do
         post :derivatives
         get :lineage
         get :stream
+        get :stream_url
       end
       collection do
         get :search

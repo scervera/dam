@@ -85,6 +85,16 @@ RSpec.describe "DAM API" do
     end
   end
 
+  path "/assets/{id}/stream_url" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+    endpoint :get, "Get a short-lived URL that streams the original file", id: "getAssetStreamUrl", tag: "Assets",
+             about: "For <video> and <audio> elements, which can't send an Authorization header. The URL is either " \
+                    "a presigned storage URL or GET /assets/{id}/stream?st=<stream token>, valid until expires_at " \
+                    "and only for this asset. Fetch a new one when it expires.",
+             returns: object({ url: string, expires_at: time })
+  end
+
   path "/assets/{id}/stream" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_asset.id }
@@ -92,9 +102,13 @@ RSpec.describe "DAM API" do
     get "Download or stream the original file" do
       tags "Assets"
       operationId "streamAsset"
-      description "Also accepts the token as ?token=. Supports single byte ranges; send the ETag as If-Range to resume a download."
+      description "Authenticate with the Authorization header, or with ?st=, the stream token in a URL from " \
+                  "GET /assets/{id}/stream_url (for <video> and <audio> elements). A login token in ?token= is " \
+                  "rejected unless the host turns on accept_session_token_in_query. Supports single byte ranges; " \
+                  "send the ETag as If-Range to resume a download."
       produces "application/octet-stream"
-      parameter name: :token, in: :query, required: false, schema: string
+      parameter name: :st, in: :query, required: false, schema: string,
+                description: "Stream token for this asset, from GET /assets/{id}/stream_url"
       parameter name: :Range, in: :header, required: false, schema: string
       parameter name: :"If-Range", in: :header, required: false, schema: string
 

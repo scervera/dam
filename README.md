@@ -94,9 +94,11 @@ Dam.configure do |config|
   config.current_user = -> { Current.user }
   config.set_current_user = ->(user) { Current.user = user }
 
-  # GET /assets/:id/stream takes ?token=, because <video> elements can't send headers.
+  # Authenticates the Authorization header on GET /assets/:id/stream (see "Streaming").
   config.authenticate_token = ->(token) { User.find_by_api_token(token) }
   config.tenant_for_request = ->(user, request) { user.tenant }
+  # Whether the user a stream token was issued to may still stream in the tenant.
+  config.stream_token_user = ->(user_id, tenant) { tenant.users.active.find_by(id: user_id) }
 
   config.soft_delete_enabled = -> { true }    # recycle bin instead of immediate deletion
   config.asset_retention_days = -> { 30 }
@@ -117,6 +119,13 @@ Other settings:
 | `watched_folder_roots` | `nil` (any path) | Directories watched folders may point into, e.g. `[ "/watched" ]` |
 | `watched_folder_keep_originals` | `false` | `true` leaves imported files in the watched folder (read-only archives); `false` moves them into the DAM |
 | `watched_folder_scheduler` | `:self_enqueue` | How `Dam::WatchedFolderSchedulerJob` repeats; see below |
+| `stream_url_strategy` | `:auto` | What `GET /assets/:id/stream_url` returns: `:auto` (presigned storage URL, or a signed stream URL on the Disk service), `:storage` or `:signed` |
+| `stream_url_ttl` | 15 minutes | Lifetime of presigned storage URLs |
+| `stream_token_ttl` | 2 hours | Lifetime of signed stream tokens (`?st=`) |
+| `stream_token_secret` | Derived from `secret_key_base` | Signs stream tokens; changing it invalidates them |
+| `stream_token_user` | `find_tenant_user`, minus `disabled?` users | `->(user_id, tenant) { user or nil }`: whether a stream token's user may still stream |
+| `stream_allowed_origins` | `[]` | Origins that may read `/stream` with fetch/XHR (e.g. hls.js): strings, or `->(origin) { bool }` |
+| `accept_session_token_in_query` | `false` | Migration aid: still accept a login token in `/stream?token=`, logging a deprecation warning |
 | `face_collection_prefix` | `AWS_REKOGNITION_COLLECTION_ID` or `"dam-faces"` | Prefix of the per-tenant Rekognition collections |
 
 ## Events
@@ -160,7 +169,7 @@ Dam.feature_flags[:desktop_sync] = true
 
 | Resource | Endpoints |
 |---|---|
-| Assets | `GET/POST /assets`; `GET/PATCH/DELETE /assets/:id`; `GET /assets/search`, `/assets/recycle_bin`; `POST /assets/:id/restore`, `DELETE /assets/:id/purge`; `POST /assets/:id/add_tag`, `DELETE /assets/:id/remove_tag`; `POST /assets/:id/derivatives`, `GET /assets/:id/lineage`; `POST /assets/:id/generate_poster_frame`; `GET /assets/:id/stream`; `POST /assets/:id/auto_tag`, `/detect_faces`, `GET /assets/:id/faces` |
+| Assets | `GET/POST /assets`; `GET/PATCH/DELETE /assets/:id`; `GET /assets/search`, `/assets/recycle_bin`; `POST /assets/:id/restore`, `DELETE /assets/:id/purge`; `POST /assets/:id/add_tag`, `DELETE /assets/:id/remove_tag`; `POST /assets/:id/derivatives`, `GET /assets/:id/lineage`; `POST /assets/:id/generate_poster_frame`; `GET /assets/:id/stream`, `/assets/:id/stream_url`; `POST /assets/:id/auto_tag`, `/detect_faces`, `GET /assets/:id/faces` |
 | Tags | `GET/POST /tags`, `GET/PATCH/DELETE /tags/:id`, `GET /tags/popular`, `/tags/search` |
 | Collections | `/collections` (CRUD), `POST /collections/:id/add_asset`, `DELETE /collections/:id/remove_asset`, `GET /collections/public_collections` |
 | Smart folders | `/smart_folders` (CRUD), `GET /smart_folders/:id/assets`, `POST /smart_folders/:id/pin`, `/unpin`, `GET /smart_folders/sidebar` |
@@ -174,6 +183,25 @@ Dam.feature_flags[:desktop_sync] = true
 `GET /assets?updated_since=<ISO 8601 time>` lists the assets changed at or after that time, ordered by `updated_at` and `id`. Assets can change while you page through them, so instead of asking for page 2, repeat the request with the last asset's `updated_at`, and ignore assets you already have. (Use `page` only when a whole page has the same `updated_at`.) Start each sync a few seconds before the previous one ended, to catch changes that were still being saved. Deleted assets are not listed; subscribe to `asset_deleted.dam` to track them.
 
 Each asset has the `byte_size` and `checksum` (base64 MD5) of its original file. `GET /assets/:id/stream` supports byte ranges; send its `ETag` as `If-Range` to resume a download.
+
+### Streaming
+
+`GET /assets/:id/stream` sends the original file in chunks and supports byte ranges, so players can seek. It needs the `Authorization` header (checked by `config.authenticate_token`).
+
+Browsers' `<video>` and `<audio>` elements can't send that header. Don't put the login token in the URL: URLs end up in proxy and CDN logs, browser history and `Referer` headers. Ask for a stream URL instead:
+
+```js
+const res = await fetch(`/api/v1/assets/${id}/stream_url`, { headers: { Authorization: `Bearer ${token}` } })
+const { url, expires_at } = await res.json()
+video.src = url
+```
+
+The URL only works for that asset and expires at `expires_at`. It is either:
+
+- a presigned storage URL (S3, R2, GCS, Azure), valid for `stream_url_ttl` (15 minutes). The player streams straight from storage, which handles Range requests. Storage checks the URL on every Range request, so when playback fails after it expires, fetch a new URL and resume from `video.currentTime`.
+- on the Disk service (or with `stream_url_strategy = :signed`), `/assets/:id/stream?st=<stream token>`, valid for `stream_token_ttl` (2 hours). The token is signed and names the asset, tenant and user; each request checks that the user still passes `config.stream_token_user` and may download the asset.
+
+`/stream` responses carry `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`, and CORS headers only for `config.stream_allowed_origins`.
 
 ### Watched folder scans
 

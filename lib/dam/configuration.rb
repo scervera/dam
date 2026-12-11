@@ -46,13 +46,52 @@ module Dam
     # value (or nil); jobs set the tenant while they work and clear it afterwards.
     attr_accessor :current_tenant, :set_current_tenant, :current_user, :set_current_user
 
-    # ->(token) { user or nil }. Used by GET /assets/:id/stream, which accepts a token in
-    # the query string because <video> elements cannot send an Authorization header.
+    # ->(token) { user or nil }: authenticates the Authorization: Bearer header on
+    # GET /assets/:id/stream, which skips the parent controller's authenticate_user!. Check
+    # revocation here. Browsers' <video> and <audio> elements can't send the header; they
+    # use the URL from GET /assets/:id/stream_url instead (see stream_url_strategy).
     attr_accessor :authenticate_token
 
-    # ->(user, request) { tenant or nil }: the tenant a token-authenticated stream request
+    # ->(user, request) { tenant or nil }: the tenant a header-authenticated stream request
     # acts in. Must only return a tenant the user belongs to; nil responds 404.
     attr_accessor :tenant_for_request
+
+    # What GET /assets/:id/stream_url returns:
+    #   :auto     a presigned storage URL, or a signed stream URL when the file is on the
+    #             Disk service (which can't presign) or presigning fails
+    #   :storage  always a presigned storage URL (S3, R2, GCS, Azure)
+    #   :signed   always a signed stream URL: /assets/:id/stream?st=<token>, served by the app
+    attr_accessor :stream_url_strategy
+
+    # How long a presigned storage URL stays valid (default 15 minutes). Storage checks it
+    # on every Range request, so a player must fetch a new URL to seek after it expires.
+    attr_accessor :stream_url_ttl
+
+    # How long a signed stream token (?st=) stays valid (default 2 hours): long enough for
+    # a player's Range requests during one viewing.
+    attr_accessor :stream_token_ttl
+
+    # Secret that signs stream tokens. nil (default) derives one from the app's
+    # secret_key_base; changing it invalidates tokens already handed out.
+    attr_accessor :stream_token_secret
+
+    # ->(user_id, tenant) { user or nil }: the user a stream token was issued to, if they
+    # may still stream in the tenant. Return nil for disabled or deleted users and users
+    # who left the tenant. Default: find_tenant_user, rejecting users whose disabled? is
+    # true.
+    attr_accessor :stream_token_user
+
+    # Migration aid. false (default): a login token in ?token= is rejected (401). true:
+    # GET /assets/:id/stream still accepts it, and logs a deprecation warning each time.
+    # Login tokens in URLs leak through proxy logs, browser history and Referer headers;
+    # turn this off once clients use GET /assets/:id/stream_url.
+    attr_accessor :accept_session_token_in_query
+
+    # Origins allowed to read GET /assets/:id/stream with fetch/XHR (e.g. hls.js): an array
+    # of strings such as [ "https://app.example.com" ], or ->(origin) { true/false }. The
+    # request's Origin is echoed back when allowed. Default: none. Plain <video>/<audio>
+    # elements don't need CORS.
+    attr_accessor :stream_allowed_origins
 
     # ->(tenant, user_id) { user }: finds a user who belongs to the tenant (adding group
     # members). Raise ActiveRecord::RecordNotFound when there is none.
@@ -126,6 +165,18 @@ module Dam
       @set_current_user = ->(user) { Dam::Current.user = user }
       @authenticate_token = ->(_token) { nil }
       @tenant_for_request = ->(user, _request) { user.try(:tenant) }
+      @stream_url_strategy = :auto
+      @stream_url_ttl = 15.minutes
+      @stream_token_ttl = 2.hours
+      @stream_token_secret = nil
+      @stream_token_user = lambda do |user_id, tenant|
+        user = Dam.config.find_tenant_user.call(tenant, user_id)
+        user unless user.try(:disabled?)
+      rescue ActiveRecord::RecordNotFound
+        nil
+      end
+      @accept_session_token_in_query = false
+      @stream_allowed_origins = []
       @find_tenant_user = ->(tenant, user_id) { tenant.users.find(user_id) }
       @import_user_for = ->(tenant) { tenant.users.first }
       @soft_delete_enabled = -> { false }

@@ -29,12 +29,52 @@ module Dam
       nil
     end
 
-    # The assets stream endpoint, for video/audio streaming.
+    # The stream endpoint. It needs an Authorization header; browsers' <video> and <audio>
+    # elements use stream_url_for (GET /assets/:id/stream_url) instead.
     def download_url(asset)
       "#{host}/api/v1/assets/#{asset.id}/stream"
     rescue => e
       Rails.logger.error "Error generating download_url for asset #{asset.id}: #{e.message}"
       nil
+    end
+
+    # A short-lived URL that lets user stream the asset's file without a login token:
+    # { url:, expires_at: }. See Dam::Configuration#stream_url_strategy.
+    def stream_url_for(asset, user)
+      strategy = Dam.config.stream_url_strategy.to_sym
+      blob = asset.file.blob
+      if strategy == :storage || (strategy == :auto && presignable?(blob))
+        presigned = presigned_url(asset, blob, fallible: strategy == :auto)
+        return presigned if presigned
+      end
+
+      expires_in = Dam.config.stream_token_ttl
+      token = Dam::StreamToken.generate(asset: asset, user: user, expires_in: expires_in)
+      { url: "#{download_url(asset)}?st=#{token}", expires_at: expires_in.from_now }
+    end
+
+    # Disk can't presign: its URLs go through the app and need request URL options.
+    def presignable?(blob)
+      service = blob.service
+      service = service.primary if service.respond_to?(:primary) # MirrorService
+      !service.is_a?(ActiveStorage::Service::DiskService)
+    end
+
+    def presigned_url(asset, blob, fallible:)
+      expires_in = Dam.config.stream_url_ttl
+      url = blob.url(expires_in: expires_in, disposition: stream_disposition(blob),
+                     filename: ActiveStorage::Filename.new(asset.name.presence || blob.filename.to_s))
+      { url: url, expires_at: expires_in.from_now }
+    rescue StandardError => e
+      raise unless fallible
+
+      Rails.logger.warn "Presigning asset #{asset.id} failed (#{e.class}: #{e.message}); using a signed stream URL"
+      nil
+    end
+
+    # Media plays in place; other files download.
+    def stream_disposition(blob)
+      blob.content_type.to_s.start_with?("video/", "audio/") ? :inline : :attachment
     end
 
     # Images without a generated thumbnail/preview use the original file.

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0
+
+### Security
+- `GET /assets/:id/stream` no longer accepts the user's login token in `?token=`. A login token in a URL leaks through proxy and CDN logs, browser history, `Referer` headers and shared links, and grants the whole API until it expires. **This breaks clients that build `/stream?token=` URLs**; see Upgrading.
+- `/stream` responses send `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`, and no longer send `Access-Control-Allow-Origin: *`. The engine adds the `st` parameter to the app's `filter_parameters`.
+
+### Added
+- `GET /assets/:id/stream_url` (Authorization header) returns `{ url:, expires_at: }`: a short-lived URL for `<video>` and `<audio>` elements that streams only that asset. It is a presigned storage URL (`config.stream_url_ttl`, 15 minutes), or on the Disk service `/assets/:id/stream?st=<stream token>` (`config.stream_token_ttl`, 2 hours). 403/404 when the user can't download the asset.
+- Stream tokens (`Dam::StreamToken`) are signed with `config.stream_token_secret` (default: derived from `secret_key_base`) and name the asset, tenant and user. `/stream` rejects them for any other asset or tenant, after they expire, and when `config.stream_token_user` no longer returns the user.
+- Settings `stream_url_strategy`, `stream_url_ttl`, `stream_token_ttl`, `stream_token_secret`, `stream_token_user`, `stream_allowed_origins` and `accept_session_token_in_query`.
+
+### Fixed
+- `/stream` answered 500 instead of 403 when the policy denied the download.
+
+### Upgrading
+1. Point media elements at the URL from `GET /assets/:id/stream_url` instead of appending `?token=` to `download_url`. Fetch a new one when it expires.
+2. Set `config.stream_token_user` to reject disabled or deleted users and users who left the tenant, e.g. `->(user_id, tenant) { tenant.users.active.find_by(id: user_id) }`. The default uses `find_tenant_user` and rejects users whose `disabled?` is true.
+3. If fetch/XHR-based players read `/stream` from another origin, list it in `config.stream_allowed_origins`.
+4. To keep old clients working while you migrate, set `config.accept_session_token_in_query = true`. Each use logs a deprecation warning. Turn it off once clients are updated.
+
 ## 0.4.0
 
 ### Added

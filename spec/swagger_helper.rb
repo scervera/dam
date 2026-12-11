@@ -31,7 +31,7 @@ module OpenapiSchemas
       checksum: nullable(STRING).merge(description: "Base64 MD5 of the original file"),
       byte_size: nullable(INTEGER),
       file_url: nullable(STRING),
-      download_url: STRING.merge(description: "The authenticated stream endpoint"),
+      download_url: STRING.merge(description: "The stream endpoint; needs the Authorization header. Browsers use GET /assets/{id}/stream_url"),
       thumbnail_url: nullable(STRING), preview_url: nullable(STRING), poster_frame_url: nullable(STRING),
       file_type: nullable(STRING).merge(description: "MIME type"), content_type: nullable(STRING),
       file_category: nullable(STRING).merge(description: "image, video, audio, pdf or document"),
