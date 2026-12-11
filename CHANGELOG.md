@@ -17,7 +17,11 @@
 ### Upgrading
 1. Point media elements at the URL from `GET /assets/:id/stream_url` instead of appending `?token=` to `download_url`. Fetch a new one when it expires.
 2. Set `config.stream_token_user` to reject disabled or deleted users and users who left the tenant, e.g. `->(user_id, tenant) { tenant.users.active.find_by(id: user_id) }`. The default uses `find_tenant_user` and rejects users whose `disabled?` is true.
-3. If fetch/XHR-based players read `/stream` from another origin, list it in `config.stream_allowed_origins`.
+3. CORS is now opt-in. It is needed when a page on another origin reads the file with fetch/XHR (e.g. hls.js), or through a `<video>` or `<audio>` element that sets `crossOrigin` (e.g. to draw frames on a canvas). Before 0.5.0 these worked because `/stream` sent `Access-Control-Allow-Origin: *`; now they fail to load unless you:
+   - list the origin in `config.stream_allowed_origins`, for signed stream URLs (`/stream?st=`);
+   - add a CORS rule to the storage bucket, for presigned storage URLs: allow the origin for `GET` with the `Range` header, and expose `Content-Range`, `Content-Length` and `Accept-Ranges`.
+
+   Elements without `crossOrigin` need neither.
 4. To keep old clients working while you migrate, set `config.accept_session_token_in_query = true`. Each use logs a deprecation warning. Turn it off once clients are updated.
 
 ## 0.4.0

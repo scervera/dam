@@ -87,10 +87,11 @@ module Dam
     # turn this off once clients use GET /assets/:id/stream_url.
     attr_accessor :accept_session_token_in_query
 
-    # Origins allowed to read GET /assets/:id/stream with fetch/XHR (e.g. hls.js): an array
-    # of strings such as [ "https://app.example.com" ], or ->(origin) { true/false }. The
-    # request's Origin is echoed back when allowed. Default: none. Plain <video>/<audio>
-    # elements don't need CORS.
+    # Origins allowed to read GET /assets/:id/stream with fetch/XHR (e.g. hls.js) or through
+    # a <video>/<audio> element that sets crossOrigin: an array of strings such as
+    # [ "https://app.example.com" ], or ->(origin) { true/false }. The request's Origin is
+    # echoed back when allowed. Default: none. Elements without crossOrigin don't need CORS.
+    # Presigned storage URLs don't come here; the storage bucket needs its own CORS rule.
     attr_accessor :stream_allowed_origins
 
     # ->(tenant, user_id) { user }: finds a user who belongs to the tenant (adding group

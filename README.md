@@ -124,7 +124,7 @@ Other settings:
 | `stream_token_ttl` | 2 hours | Lifetime of signed stream tokens (`?st=`) |
 | `stream_token_secret` | Derived from `secret_key_base` | Signs stream tokens; changing it invalidates them |
 | `stream_token_user` | `find_tenant_user`, minus `disabled?` users | `->(user_id, tenant) { user or nil }`: whether a stream token's user may still stream |
-| `stream_allowed_origins` | `[]` | Origins that may read `/stream` with fetch/XHR (e.g. hls.js): strings, or `->(origin) { bool }` |
+| `stream_allowed_origins` | `[]` | Origins that may read `/stream` with fetch/XHR (e.g. hls.js) or a `crossOrigin` media element: strings, or `->(origin) { bool }` |
 | `accept_session_token_in_query` | `false` | Migration aid: still accept a login token in `/stream?token=`, logging a deprecation warning |
 | `face_collection_prefix` | `AWS_REKOGNITION_COLLECTION_ID` or `"dam-faces"` | Prefix of the per-tenant Rekognition collections |
 
@@ -202,6 +202,8 @@ The URL only works for that asset and expires at `expires_at`. It is either:
 - on the Disk service (or with `stream_url_strategy = :signed`), `/assets/:id/stream?st=<stream token>`, valid for `stream_token_ttl` (2 hours). The token is signed and names the asset, tenant and user; each request checks that the user still passes `config.stream_token_user` and may download the asset.
 
 `/stream` responses carry `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`, and CORS headers only for `config.stream_allowed_origins`.
+
+CORS matters when a page on another origin reads the file with fetch/XHR (e.g. hls.js), or through a `<video>` or `<audio>` element that sets `crossOrigin` (e.g. to draw frames on a canvas). For signed stream URLs, list that origin in `config.stream_allowed_origins`. For presigned storage URLs, the storage bucket answers instead: give it a CORS rule that allows the origin for `GET` with the `Range` header, and exposes `Content-Range`, `Content-Length` and `Accept-Ranges`. Elements without `crossOrigin` need neither.
 
 ### Watched folder scans
 
