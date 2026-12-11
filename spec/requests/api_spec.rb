@@ -79,7 +79,7 @@ RSpec.describe "DAM API in a minimal host app" do
       get "/api/v1/assets/#{asset.id}/stream"
       expect(response).to have_http_status(:unauthorized)
 
-      get "/api/v1/assets/#{asset.id}/stream", params: { token: user.api_token }
+      get "/api/v1/assets/#{asset.id}/stream", headers: auth(user)
       expect(response).to have_http_status(:ok)
       expect(response.body.b).to eq(DamSpecHelpers::PNG.b)
     end
@@ -87,7 +87,7 @@ RSpec.describe "DAM API in a minimal host app" do
     it "does not serve another tenant's asset" do
       foreign = create_asset(create_user(create_tenant("Other")))
 
-      get "/api/v1/assets/#{foreign.id}/stream", params: { token: user.api_token }
+      get "/api/v1/assets/#{foreign.id}/stream", headers: auth(user)
 
       expect(response).to have_http_status(:not_found)
     end
