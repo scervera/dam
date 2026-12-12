@@ -16,7 +16,7 @@ module Dam
       due_folders.each do |folder|
         Rails.logger.info "WatchedFolderSchedulerJob: Triggering scan for folder #{folder.id} (#{folder.name})"
         Dam::WatchedFolderScanJob.perform_later(folder.id)
-        folder.update!(next_scan_at: folder.next_scan_time)
+        folder.schedule_after_scan_start!
         Rails.logger.info "WatchedFolderSchedulerJob: Scheduled next scan for #{folder.name} at #{folder.next_scan_at}"
       end
 

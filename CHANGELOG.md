@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A watched folder that couldn't be read (missing path, unplugged drive, offline share) or had never been scanned successfully was rescanned on every scheduler pass, every 30 seconds, with a new "Scan Failed" notification each time. Starting a scan now sets the next one a full interval later, whether the scan succeeds or fails.
+- The scheduler could start a second scan of a folder while the first was still running when it took more than 30 seconds, because it scheduled the next scan from the previous scan's start time.
+- `WatchedFolder#scan_now!` left the folder due immediately, so the scheduler started a duplicate scan right after it.
+- A folder that keeps failing sends one "Scan Failed" notification when it starts failing, and another only after it has recovered and fails again.
+
+### Added
+- `WatchedFolder#scan_interval` and `#schedule_after_scan_start!`.
+
 ## 0.5.0
 
 ### Security

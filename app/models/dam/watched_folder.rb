@@ -30,17 +30,23 @@ module Dam
     after_update :reschedule_if_frequency_changed
 
     # Instance methods
+
+    # Time between scans, from scan_frequency_value and scan_frequency_unit.
+    def scan_interval
+      scan_frequency_value.public_send(scan_frequency_unit)
+    end
+
+    # When the next scan is due after the last successful one (now if there was none).
     def next_scan_time
       return Time.current if last_scanned_at.nil?
 
-      case scan_frequency_unit
-      when "minutes"
-        last_scanned_at + scan_frequency_value.minutes
-      when "hours"
-        last_scanned_at + scan_frequency_value.hours
-      when "days"
-        last_scanned_at + scan_frequency_value.days
-      end
+      last_scanned_at + scan_interval
+    end
+
+    # Called when a scan is started: the next one is due a full interval from now, whether
+    # this scan succeeds or fails, so a folder that can't be read isn't retried every pass.
+    def schedule_after_scan_start!
+      update!(next_scan_at: Time.current + scan_interval)
     end
 
     def scan_frequency_display
@@ -85,7 +91,7 @@ module Dam
       return false unless can_scan?
 
       Dam::WatchedFolderScanJob.perform_later(id)
-      update!(next_scan_at: Time.current)
+      schedule_after_scan_start!
       true
     end
 
