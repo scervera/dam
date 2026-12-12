@@ -95,4 +95,41 @@ RSpec.describe Dam::WatchedFolderScanJob do
       end
     end
   end
+
+  describe "when the folder can't be read" do
+    it "notifies when it starts failing, not again while it stays broken" do
+      tenant = create_tenant
+      create_user(tenant, role: "owner")
+      folder = Dam::WatchedFolder.create!(tenant: tenant, name: "USB", path: Dir.tmpdir, active: true,
+                                          scan_frequency_value: 5, scan_frequency_unit: "minutes",
+                                          max_file_size_bytes: 10.megabytes)
+      folder.update_column(:path, "/nonexistent/dam-spec-usb")
+      failures = -> { Dam::WatchFolderNotification.where(watched_folder: folder, type: "scan_failed").count }
+
+      3.times { described_class.perform_now(folder.id) }
+
+      expect(folder.folder_scans.failed.count).to eq(3)
+      expect(failures.call).to eq(1)
+    end
+
+    it "notifies again after it has recovered and then fails" do
+      tenant = create_tenant
+      create_user(tenant, role: "owner")
+      Dir.mktmpdir do |dir|
+        folder = Dam::WatchedFolder.create!(tenant: tenant, name: "NAS", path: dir, active: true,
+                                            scan_frequency_value: 5, scan_frequency_unit: "minutes",
+                                            max_file_size_bytes: 10.megabytes)
+        failures = -> { Dam::WatchFolderNotification.where(watched_folder: folder, type: "scan_failed").count }
+
+        folder.update_column(:path, "/nonexistent/dam-spec-nas")
+        described_class.perform_now(folder.id)
+        folder.update_column(:path, dir)
+        described_class.perform_now(folder.id)
+        folder.update_column(:path, "/nonexistent/dam-spec-nas")
+        described_class.perform_now(folder.id)
+
+        expect(failures.call).to eq(2)
+      end
+    end
+  end
 end

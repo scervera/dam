@@ -67,10 +67,11 @@ module Dam
       Rails.logger.error "WatchedFolderScanJob failed for folder #{folder.id}: #{e.message}"
       Rails.logger.error e.backtrace.first(20).join("\n")
 
+      # Notify when the folder starts failing, not on every retry while it stays broken
+      # (an unplugged drive or offline share would otherwise notify every interval).
+      previous_scan = folder.folder_scans.where.not(id: scan.id).order(:started_at, :id).last
       scan.mark_failed!(e.message)
-
-      # Create failure notification
-      Dam::WatchFolderNotification.create_scan_failed(folder, e.message)
+      Dam::WatchFolderNotification.create_scan_failed(folder, e.message) unless previous_scan&.failed?
 
       # Update folder error count
       folder.increment!(:total_errors)
