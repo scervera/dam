@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 ### Fixed
 - A watched folder that couldn't be read (missing path, unplugged drive, offline share) or had never been scanned successfully was rescanned on every scheduler pass, every 30 seconds, with a new "Scan Failed" notification each time. Starting a scan now sets the next one a full interval later, whether the scan succeeds or fails.
