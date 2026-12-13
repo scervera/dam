@@ -162,7 +162,6 @@ class CreateDamTables < ActiveRecord::Migration[8.1]
     end
 
     create_table "dam_groups" do |t|
-      t.boolean "active", default: true
       t.datetime "created_at", null: false
       t.text "description"
       t.string "name", null: false
@@ -170,7 +169,7 @@ class CreateDamTables < ActiveRecord::Migration[8.1]
       t.bigint "tenant_id", null: false
       t.datetime "updated_at", null: false
       t.index [ "name" ], name: "index_dam_groups_on_name"
-      t.index [ "owner_id", "active" ], name: "index_dam_groups_on_owner_id_and_active"
+      t.index "tenant_id, LOWER(name)", name: "index_dam_groups_on_tenant_id_and_lower_name", unique: true
       t.index [ "owner_id" ], name: "index_dam_groups_on_owner_id"
       t.index [ "tenant_id" ], name: "index_dam_groups_on_tenant_id"
     end

@@ -6,10 +6,15 @@ module Dam
 
     set_type :group
 
-    attributes :name, :description, :active, :created_at, :updated_at, :owner_id
+    attributes :name, :description, :created_at, :updated_at, :owner_id
 
     attribute :member_count do |group|
       group.members.count
+    end
+
+    # Smart folders shared with the group: deleting it makes them private to their creators.
+    attribute :smart_folder_count do |group|
+      group.smart_folders.count
     end
 
     has_many :members, serializer: Dam::UserSerializer

@@ -229,7 +229,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_194207) do
   end
 
   create_table "dam_groups", force: :cascade do |t|
-    t.boolean "active", default: true
     t.datetime "created_at", null: false
     t.text "description"
     t.string "name", null: false
@@ -237,7 +236,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_194207) do
     t.bigint "tenant_id", null: false
     t.datetime "updated_at", null: false
     t.index [ "name" ], name: "index_dam_groups_on_name"
-    t.index [ "owner_id", "active" ], name: "index_dam_groups_on_owner_id_and_active"
+    t.index "tenant_id, lower((name)::text)", name: "index_dam_groups_on_tenant_id_and_lower_name", unique: true
     t.index [ "owner_id" ], name: "index_dam_groups_on_owner_id"
     t.index [ "tenant_id" ], name: "index_dam_groups_on_tenant_id"
   end

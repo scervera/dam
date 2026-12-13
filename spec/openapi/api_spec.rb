@@ -324,13 +324,15 @@ RSpec.describe "DAM API" do
   end
 
   # --- Groups
-  group_fields = object({ group: object({ name: string, description: string, active: boolean }).except(:required) })
+  group_fields = object({ group: object({ name: string, description: string }).except(:required) })
 
   path "/groups" do
-    endpoint :get, "List groups", id: "listGroups", tag: "Groups", returns: data(list(ref(:GroupResource))) do
+    endpoint :get, "List groups", id: "listGroups", tag: "Groups", returns: data(list(ref(:GroupResource))),
+             about: "Every group in the tenant, by name." do
       before { a_group }
     end
-    endpoint :post, "Create a group", id: "createGroup", tag: "Groups", status: 201, returns: ref(:Group), takes: group_fields do
+    endpoint :post, "Create a group", id: "createGroup", tag: "Groups", status: 201, returns: ref(:Group), takes: group_fields,
+             about: "Admins only. Names are unique per tenant regardless of case: a clash answers 422." do
       let(:body) { { group: { name: "New" } } }
     end
   end
@@ -342,7 +344,11 @@ RSpec.describe "DAM API" do
     endpoint :patch, "Change a group", id: "updateGroup", tag: "Groups", returns: ref(:Group), takes: group_fields do
       let(:body) { { group: { name: "New" } } }
     end
-    endpoint :delete, "Delete a group", id: "deleteGroup", tag: "Groups", status: 204
+    endpoint :delete, "Delete a group", id: "deleteGroup", tag: "Groups",
+             returns: object({ unshared_smart_folders: integer }),
+             about: "Admins only. Deletes the group and its memberships. Smart folders shared with it become " \
+                    "personal (private to their creators, keeping shared users); unshared_smart_folders counts them. " \
+                    "A group's smart_folder_count gives the number before deleting."
   end
 
   { add_member: [ :post, "Add a group member", "addGroupMember", { user_id: integer, role: string } ],
