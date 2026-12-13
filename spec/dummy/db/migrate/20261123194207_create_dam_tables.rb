@@ -48,7 +48,7 @@ class CreateDamTables < ActiveRecord::Migration[8.1]
       t.string "name"
       t.bigint "tenant_id", null: false
       t.datetime "updated_at", null: false
-      t.index [ "tenant_id", "name" ], name: "index_dam_tags_on_tenant_id_and_name", unique: true
+      t.index "tenant_id, LOWER(name)", name: "index_dam_tags_on_tenant_id_and_lower_name", unique: true
       t.index [ "tenant_id" ], name: "index_dam_tags_on_tenant_id"
     end
 

@@ -48,9 +48,9 @@ module Dam
 
       begin
         drop_zone.preset_tag_names.each do |tag_name|
-          tag = Dam::Tag.find_or_create_by(name: tag_name.strip, tenant: tenant) do |t|
-            t.tenant = tenant
-          end
+          tag = Dam::Tag.find_or_create_named(tag_name, tenant: tenant)
+          next unless tag.persisted?
+
           unless asset.tags.include?(tag)
             # Create AssetTag directly with tenant_id to avoid validation issues
             Dam::AssetTag.create!(

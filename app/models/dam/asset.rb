@@ -310,10 +310,9 @@ module Dam
         .where("dam_assets.lineage_id = :lineage_id OR dam_assets.id::text = :lineage_id", lineage_id: lid)
     end
 
+    # Adds the tenant's tag with this name in any case, creating it (spelled as given) if none exists.
     def add_tag(tag_name)
-      tag = Dam::Tag.find_or_create_by(name: tag_name, tenant: tenant) do |t|
-        t.tenant = tenant
-      end
+      tag = Dam::Tag.find_or_create_named(tag_name, tenant: tenant)
       return unless tag&.persisted?
 
       asset_tags.find_or_create_by(tag: tag, tenant: tenant) do |at|
@@ -322,12 +321,12 @@ module Dam
     end
 
     def remove_tag(tag_name)
-      tag = Dam::Tag.where(tenant: tenant).find_by(name: tag_name)
+      tag = Dam::Tag.find_named(tag_name, tenant: tenant)
       asset_tags.find_by(tag: tag)&.destroy if tag
     end
 
     def tag_names=(names)
-      @pending_tag_names = Array(names).map { |name| name.to_s.strip.downcase }.reject(&:blank?).uniq
+      @pending_tag_names = Array(names).map { |name| name.to_s.strip }.reject(&:blank?).uniq { |name| Dam::Tag.lookup_key(name) }
     end
 
     def tag_names
