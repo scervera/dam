@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 ### Added
 - `GET /assets/:id/watermarked` sends a copy of an image with the tenant's watermark (for example its logo) stamped on it, as an attachment. Nothing is stored. 404 when the tenant has no watermark, 422 for files that aren't images or a watermark that can't be read.
