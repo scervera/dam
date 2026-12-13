@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Removed
 - **Groups no longer have an `active` flag.** It only hid a group from `GET /groups`. A group that was off still shared its smart folders with every member, and nobody could find it to turn it back on. `GET /groups` lists every group in the tenant, `active` is gone from the group JSON, the `Dam::Group.active` scope is gone, and `active` is no longer accepted in `group` params (it is ignored).
