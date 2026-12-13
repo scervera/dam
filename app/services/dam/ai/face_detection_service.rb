@@ -126,10 +126,23 @@ module Dam
           next unless attachment.attached?
           blob = attachment.blob
           next if blob.byte_size > max_bytes
-          data = blob.download
+          data = rekognition_bytes(blob)
           return [ data, label ] if data.present?
         end
         [ nil, nil ]
+      end
+
+      # Rekognition reads only JPEG and PNG: other formats (WebP derivatives of transparent
+      # images, HEIC or TIFF originals) are converted to PNG first.
+      def rekognition_bytes(blob)
+        data = blob.download
+        return data if data.blank? || blob.content_type.in?(%w[image/jpeg image/png])
+
+        require "vips"
+        Vips::Image.new_from_buffer(data, "").write_to_buffer(".png")
+      rescue Vips::Error => e
+        Rails.logger.warn "Couldn't convert #{blob.content_type} for Rekognition: #{e.message}"
+        nil
       end
 
       def apply_auto_recognition(detections)

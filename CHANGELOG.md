@@ -5,6 +5,10 @@
 ### Removed
 - **Groups no longer have an `active` flag.** It only hid a group from `GET /groups`. A group that was off still shared its smart folders with every member, and nobody could find it to turn it back on. `GET /groups` lists every group in the tenant, `active` is gone from the group JSON, the `Dam::Group.active` scope is gone, and `active` is no longer accepted in `group` params (it is ignored).
 
+### Fixed
+- **Thumbnails and previews of transparent images keep their transparency.** Both were JPEG, which has no alpha channel, so every transparent area of a PNG, GIF, WebP, TIFF or HEIC turned black. Sources with an alpha channel now get WebP derivatives (`thumb_<name>.webp`, `preview_<name>.webp`, `image/webp`); sources without one keep JPEG. `thumbnail_url` and `preview_url` are unchanged: follow the content type. Video thumbnails stay JPEG.
+- Face detection converts images that Rekognition can't read (WebP derivatives, HEIC or TIFF originals) to PNG before sending them.
+
 ### Changed
 - **Deleting a group makes the smart folders shared with it personal** (`visibility_level: "personal"`, `group_id: nil`), in the same transaction, keeping their `shared_user_ids`. Before, they kept `visibility_level: "group"` with no group, so only their creators and shared users could see them, with nothing to say why. `DELETE /groups/:id` now answers 200 with `{ "unshared_smart_folders": <count> }` instead of 204. It is still admin only.
 - **Group names are unique per tenant, ignoring case**, instead of per owner, so two admins can't both create a "Design" group. A clash answers 422 with `{ error: "Name has already been taken" }`. Names are stripped of surrounding spaces. New installs get a unique index on `(tenant_id, LOWER(name))`.
@@ -13,6 +17,8 @@
 - `smart_folder_count` in the group JSON: how many smart folders deleting the group would make private.
 - `Dam::Group#unshared_smart_folders_count`, set by `destroy`.
 - `Dam::Group.rename_duplicate_names!` renames groups whose names clash within a tenant: the oldest keeps its name and the others become "Design (2)", "Design (3)", ...
+- `Dam::TransparentDerivativesJob` remakes the JPEG derivatives of existing images whose originals have an alpha channel. `perform_later` with no arguments enqueues one job per candidate; `rails dam:derivatives:transparent` does the same. Opaque originals are left alone.
+- `Dam::Asset#regenerate_transparent_derivatives!`.
 
 ### Upgrading
 Add a migration:
@@ -36,6 +42,8 @@ end
 ```
 
 Clients that show or send `active`, or expect 204 from `DELETE /groups/:id`, need updating.
+
+To remake the thumbnails and previews of transparent images uploaded before 0.7.0, run `rails dam:derivatives:transparent` or enqueue `Dam::TransparentDerivativesJob` (for example from a migration).
 
 ## 0.6.0
 
