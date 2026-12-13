@@ -3,7 +3,7 @@ require "set"
 module Dam::Api
   module V1
     class AssetsController < BaseController
-      before_action :set_asset, only: [ :show, :update, :destroy, :add_tag, :remove_tag, :auto_tag, :detect_faces, :faces, :generate_poster_frame, :stream, :stream_url, :derivatives, :lineage ]
+      before_action :set_asset, only: [ :show, :update, :destroy, :add_tag, :remove_tag, :auto_tag, :detect_faces, :faces, :generate_poster_frame, :stream, :stream_url, :watermarked, :derivatives, :lineage ]
       before_action :set_recycle_asset, only: [ :restore, :purge ]
       before_action :require_user_or_admin, only: [ :create, :update, :destroy, :restore, :purge, :recycle_bin, :generate_poster_frame, :derivatives ]
       # The stream endpoint authenticates itself (authenticate_user_for_stream): with the
@@ -546,6 +546,29 @@ module Dam::Api
         Rails.logger.error "Error streaming asset #{@asset.id}: #{e.message}"
         Rails.logger.error e.backtrace.first(10).join("\n")
         render_error("Failed to stream asset: #{e.message}", :internal_server_error)
+      end
+
+      # GET /assets/:id/watermarked: a copy of an image with the tenant's watermark
+      # (Dam.config.watermark_for), as an attachment. Nothing is stored.
+      def watermarked
+        authorize @asset, :download?
+        return render_error("Only images can be watermarked", :unprocessable_entity) unless @asset.image?
+        return render_error("File not attached", :not_found) unless @asset.file.attached?
+
+        watermark = Dam.config.watermark_for.call(Dam.current_tenant)
+        return render_error("No watermark is set up", :not_found) if watermark.blank?
+
+        result = @asset.file.blob.open do |file|
+          Dam::ApplyWatermark.call(source_path: file.path, source_content_type: @asset.file.blob.content_type, watermark: watermark)
+        end
+
+        response.cache_control.replace(private: true, no_store: true)
+        send_data result.data, type: result.content_type, disposition: "attachment",
+                               filename: "#{File.basename(@asset.name.to_s, ".*").presence || "image"}-watermarked#{result.extension}"
+      rescue Dam::ApplyWatermark::Error => e
+        render_error(e.message, :unprocessable_entity)
+      rescue ActiveStorage::FileNotFoundError
+        render_error("File not found in storage", :not_found)
       end
 
       private

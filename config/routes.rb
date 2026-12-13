@@ -16,6 +16,7 @@ Dam::Engine.routes.draw do
         get :lineage
         get :stream
         get :stream_url
+        get :watermarked
       end
       collection do
         get :search

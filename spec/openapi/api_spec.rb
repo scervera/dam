@@ -138,6 +138,43 @@ RSpec.describe "DAM API" do
     end
   end
 
+  path "/assets/{id}/watermarked" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_asset.id }
+
+    get "Download a copy of an image with the tenant's watermark" do
+      tags "Assets"
+      operationId "downloadWatermarkedAsset"
+      description "Stamps the watermark the host sets up (Dam.config.watermark_for) onto a copy of the image and " \
+                  "sends it as an attachment. Nothing is stored and the original is unchanged. JPEG, PNG and WebP " \
+                  "files keep their format; other images come back as JPEG (GIF as PNG). 404 when the tenant has " \
+                  "no watermark; 422 for files that aren't images."
+      produces "image/jpeg", "image/png", "image/webp"
+      before do
+        logo = DamSpecHelpers::PNG
+        allow(Dam.config).to receive(:watermark_for).and_return(->(_) { { image: logo, opacity: 0.5, scale: 0.2, position: "center" } })
+      end
+
+      response "200", "OK" do
+        schema type: :string, format: :binary
+        # Not run_test!, which would parse the image as JSON.
+        it "sends the image" do |example|
+          submit_request(example.metadata)
+          expect(response).to have_http_status(:ok)
+          expect(response.headers["Content-Disposition"]).to include("attachment")
+        end
+      end
+      response("401", "Unauthorized") do
+        let(:Authorization) { "" }
+        run_test!
+      end
+      response("404", "No watermark is set up") do
+        before { allow(Dam.config).to receive(:watermark_for).and_return(->(_) { nil }) }
+        run_test!
+      end
+    end
+  end
+
   path "/assets/{id}/add_tag" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_asset.id }
