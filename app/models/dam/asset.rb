@@ -13,6 +13,16 @@ module Dam
     before_destroy :announce_destroying, prepend: true
 
     scope :not_deleted, -> { where(deleted_at: nil) }
+
+    # Image derivatives: JPEG has no alpha channel (transparent areas turn black), so sources
+    # with one get WebP, which keeps it and is smaller than PNG.
+    DERIVATIVE_FORMATS = {
+      opaque: { extension: "jpg", content_type: "image/jpeg", saver: {} },
+      transparent: { extension: "webp", content_type: "image/webp", saver: { quality: 85 } }
+    }.freeze
+
+    # Source types that can carry an alpha channel.
+    ALPHA_CAPABLE_CONTENT_TYPES = %w[image/png image/gif image/webp image/tiff image/heic image/heif image/avif image/svg+xml].freeze
     scope :deleted, -> { where.not(deleted_at: nil) }
     scope :purge_due, -> { where.not(purge_after: nil).where("purge_after <= ?", Time.current) }
     has_many :derived_assets,
@@ -175,6 +185,16 @@ module Dam
       elsif video?
         generate_video_thumbnail
       end
+    end
+
+    # Remakes the thumbnail and preview of an image whose original has an alpha channel, so they
+    # keep its transparency (before 0.7.0 they were JPEG, with transparent areas black). Returns
+    # true when it did.
+    def regenerate_transparent_derivatives!
+      return false unless image? && file.attached?
+      return false unless ALPHA_CAPABLE_CONTENT_TYPES.include?(file.blob.content_type)
+
+      generate_image_thumbnail(only_if_transparent: true)
     end
 
     def generate_thumbnail_if_needed
@@ -414,62 +434,56 @@ module Dam
       Rails.logger.warn "Failed to bump asset list cache version for tenant #{tenant_id}: #{e.message}"
     end
 
-    def generate_image_thumbnail
+    # Thumbnail (200px, for grids) and preview (1920px, for detail views). Sources with an alpha
+    # channel get WebP derivatives, which keep their transparency; the others get JPEG. With
+    # only_if_transparent, does nothing unless the source has an alpha channel (for backfills).
+    # Returns true when it attached derivatives.
+    def generate_image_thumbnail(only_if_transparent: false)
       temp_file = Tempfile.new([ "image", File.extname(file.filename.to_s) ])
       temp_file.binmode
       temp_file.write(file.download)
       temp_file.rewind
       temp_file.close
 
+      require "vips"
+      source = Vips::Image.new_from_file(temp_file.path, access: :sequential)
+      transparent = source.has_alpha?
+      return false if only_if_transparent && !transparent
+
       # Ensure dimensions are set (from file header); works for all images including generated graphics with no EXIF
       if image_width.blank? || image_height.blank?
-        begin
-          require "vips"
-          img = Vips::Image.new_from_file(temp_file.path, access: :sequential)
-          update_columns(image_width: img.width, image_height: img.height, updated_at: Time.current)
-          Rails.logger.info "Set image dimensions from file for asset #{id}: #{img.width}x#{img.height}"
-        rescue => e
-          Rails.logger.warn "Could not read image dimensions for asset #{id}: #{e.message}"
+        update_columns(image_width: source.width, image_height: source.height, updated_at: Time.current)
+        Rails.logger.info "Set image dimensions from file for asset #{id}: #{source.width}x#{source.height}"
+      end
+
+      format = transparent ? DERIVATIVE_FORMATS[:transparent] : DERIVATIVE_FORMATS[:opaque]
+      processed_thumbnail = process_derivative(temp_file.path, 200, format)
+      processed_preview = process_derivative(temp_file.path, 1920, format)
+
+      { thumbnail => [ "thumb", processed_thumbnail ], preview => [ "preview", processed_preview ] }.each do |attachment, (prefix, processed)|
+        File.open(processed.path) do |io|
+          attachment.attach(
+            io: io,
+            filename: "#{prefix}_#{file.filename.base}.#{format[:extension]}",
+            content_type: format[:content_type],
+            service_name: Dam.config.storage_service_for.call("derivative")
+          )
         end
       end
 
-      # Generate thumbnail (200x200 for grid view)
-      processed_thumbnail = ImageProcessing::Vips
-                        .source(temp_file.path)
-                        .resize_to_limit(200, 200)
-                        .convert("jpg")
-                        .call
-
-      thumbnail.attach(
-        io: File.open(processed_thumbnail.path),
-        filename: "thumb_#{file.filename.base}.jpg",
-        content_type: "image/jpeg",
-        service_name: Dam.config.storage_service_for.call("derivative")
-      )
-
-      # Generate preview (1920x1920 for detail view)
-      processed_preview = ImageProcessing::Vips
-                        .source(temp_file.path)
-                        .resize_to_limit(1920, 1920)
-                        .convert("jpg")
-                        .call
-
-      preview_file = File.open(processed_preview.path)
-      preview.attach(
-        io: preview_file,
-        filename: "preview_#{file.filename.base}.jpg",
-        content_type: "image/jpeg",
-        service_name: Dam.config.storage_service_for.call("derivative")
-      )
-      preview_file.close
-
-      Rails.logger.info "Generated thumbnail and preview for asset #{id}"
+      Rails.logger.info "Generated #{format[:extension]} thumbnail and preview for asset #{id}"
+      true
     rescue => e
       Rails.logger.error "Error generating image thumbnail/preview for asset #{id}: #{e.message}"
+      false
     ensure
       temp_file&.unlink
       processed_thumbnail&.unlink if processed_thumbnail.respond_to?(:unlink)
       processed_preview&.unlink if processed_preview.respond_to?(:unlink)
+    end
+
+    def process_derivative(path, size, format)
+      ImageProcessing::Vips.source(path).resize_to_limit(size, size).convert(format[:extension]).saver(**format[:saver]).call
     end
 
     def fix_safari_filename
