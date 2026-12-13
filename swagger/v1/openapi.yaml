@@ -1634,6 +1634,7 @@ paths:
       tags:
       - Groups
       operationId: listGroups
+      description: Every group in the tenant, by name.
       responses:
         '200':
           description: OK
@@ -1659,6 +1660,8 @@ paths:
       tags:
       - Groups
       operationId: createGroup
+      description: 'Admins only. Names are unique per tenant regardless of case: a
+        clash answers 422.'
       parameters: []
       responses:
         '201':
@@ -1686,8 +1689,6 @@ paths:
                       type: string
                     description:
                       type: string
-                    active:
-                      type: boolean
               required:
               - group
         required: true
@@ -1748,8 +1749,6 @@ paths:
                       type: string
                     description:
                       type: string
-                    active:
-                      type: boolean
               required:
               - group
         required: true
@@ -1758,9 +1757,22 @@ paths:
       tags:
       - Groups
       operationId: deleteGroup
+      description: Admins only. Deletes the group and its memberships. Smart folders
+        shared with it become personal (private to their creators, keeping shared
+        users); unshared_smart_folders counts them. A group's smart_folder_count gives
+        the number before deleting.
       responses:
-        '204':
-          description: No Content
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unshared_smart_folders:
+                    type: integer
+                required:
+                - unshared_smart_folders
         '401':
           description: Unauthorized
           content:
@@ -3528,8 +3540,6 @@ components:
             description:
               type: string
               nullable: true
-            active:
-              type: boolean
             created_at:
               type: string
               format: date-time
@@ -3540,14 +3550,16 @@ components:
               type: integer
             member_count:
               type: integer
+            smart_folder_count:
+              type: integer
           required:
           - name
           - description
-          - active
           - created_at
           - updated_at
           - owner_id
           - member_count
+          - smart_folder_count
         relationships:
           type: object
           properties:

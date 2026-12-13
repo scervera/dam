@@ -4,7 +4,7 @@ class Dam::Api::V1::GroupsController < Dam::Api::V1::BaseController
 
   # GET /api/v1/groups
   def index
-    @groups = tenant_scope(Dam::Group).active.order(:name)
+    @groups = tenant_scope(Dam::Group).order(:name)
     render_success(Dam::GroupSerializer.new(@groups).serializable_hash)
   end
 
@@ -34,9 +34,10 @@ class Dam::Api::V1::GroupsController < Dam::Api::V1::BaseController
   end
 
   # DELETE /api/v1/groups/:id
+  # Smart folders shared with the group become private to their creators; the response counts them.
   def destroy
-    @group.destroy
-    head :no_content
+    @group.destroy!
+    render_success({ unshared_smart_folders: @group.unshared_smart_folders_count })
   end
 
   # POST /api/v1/groups/:id/add_member
@@ -66,7 +67,7 @@ class Dam::Api::V1::GroupsController < Dam::Api::V1::BaseController
   end
 
   def group_params
-    params.require(:group).permit(:name, :description, :active)
+    params.require(:group).permit(:name, :description)
   end
 
   def require_admin

@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+- **Groups no longer have an `active` flag.** It only hid a group from `GET /groups`. A group that was off still shared its smart folders with every member, and nobody could find it to turn it back on. `GET /groups` lists every group in the tenant, `active` is gone from the group JSON, the `Dam::Group.active` scope is gone, and `active` is no longer accepted in `group` params (it is ignored).
+
+### Changed
+- **Deleting a group makes the smart folders shared with it personal** (`visibility_level: "personal"`, `group_id: nil`), in the same transaction, keeping their `shared_user_ids`. Before, they kept `visibility_level: "group"` with no group, so only their creators and shared users could see them, with nothing to say why. `DELETE /groups/:id` now answers 200 with `{ "unshared_smart_folders": <count> }` instead of 204. It is still admin only.
+- **Group names are unique per tenant, ignoring case**, instead of per owner, so two admins can't both create a "Design" group. A clash answers 422 with `{ error: "Name has already been taken" }`. Names are stripped of surrounding spaces. New installs get a unique index on `(tenant_id, LOWER(name))`.
+
+### Added
+- `smart_folder_count` in the group JSON: how many smart folders deleting the group would make private.
+- `Dam::Group#unshared_smart_folders_count`, set by `destroy`.
+- `Dam::Group.rename_duplicate_names!` renames groups whose names clash within a tenant: the oldest keeps its name and the others become "Design (2)", "Design (3)", ...
+
+### Upgrading
+Add a migration:
+
+```ruby
+class RemoveActiveFromDamGroups < ActiveRecord::Migration[8.1]
+  def up
+    # Groups that were off are listed again once the column is gone, so they can be deleted.
+    remove_column :dam_groups, :active
+    Dam::Group.reset_column_information
+    Dam::Group.rename_duplicate_names!
+    add_index :dam_groups, "tenant_id, LOWER(name)", unique: true, name: "index_dam_groups_on_tenant_id_and_lower_name"
+  end
+
+  def down
+    remove_index :dam_groups, name: "index_dam_groups_on_tenant_id_and_lower_name"
+    add_column :dam_groups, :active, :boolean, default: true
+    add_index :dam_groups, [ :owner_id, :active ]
+  end
+end
+```
+
+Clients that show or send `active`, or expect 204 from `DELETE /groups/:id`, need updating.
+
 ## 0.6.0
 
 ### Fixed
