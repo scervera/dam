@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 ### Fixed
 - Tag names are compared without regard to case. Adding "beach" to an asset (`POST /assets/:id/add_tag`, `POST /tags`, upload `asset[tag_names][]`, drop zone preset tags, watched folder auto-tags, AI auto-tagging) now reuses an existing "Beach" instead of creating a second tag. Before, `add_tag` and `POST /tags` lowercased the name and looked it up exactly, so they created duplicates of tags with capitals and could never add one to an asset.
