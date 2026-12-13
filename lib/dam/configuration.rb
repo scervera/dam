@@ -109,6 +109,19 @@ module Dam
     # (kind is "derivative"); nil uses the default service.
     attr_accessor :storage_service_for
 
+    # ->(tenant) { Hash or nil }: the tenant's watermark for GET /assets/:id/watermarked, or
+    # nil when it has none (the endpoint then answers 404). The Hash:
+    #   image:    the watermark file's bytes: PNG (transparency is kept), WebP or JPEG. SVG
+    #             works only where libvips's SVG loader is allowed, which Active Storage
+    #             turns off (Vips.block_untrusted)
+    #   opacity:  0.0..1.0
+    #   scale:    watermark width as a fraction of the image width, 0.01..1.0
+    #   position: one of Dam::ApplyWatermark::POSITIONS, e.g. "bottom_right"
+    #   keep_metadata: optional; true keeps the image's EXIF/XMP/IPTC metadata (GPS location,
+    #             camera...), which is removed by default
+    # See Dam::ApplyWatermark for how it is sized and placed.
+    attr_accessor :watermark_for
+
     # ->(user) { Hash } and ->(tenant) { Hash }: how an asset's user and tenant appear in
     # asset responses.
     attr_accessor :serialize_user, :serialize_tenant
@@ -183,6 +196,7 @@ module Dam
       @soft_delete_enabled = -> { false }
       @asset_retention_days = -> { 30 }
       @storage_service_for = ->(_kind) { nil }
+      @watermark_for = ->(_tenant) { nil }
       @serialize_user = ->(user) { { id: user.id } }
       @serialize_tenant = ->(tenant) { { id: tenant.id } }
       @asset_serializer_extensions = []

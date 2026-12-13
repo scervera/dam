@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `GET /assets/:id/watermarked` sends a copy of an image with the tenant's watermark (for example its logo) stamped on it, as an attachment. Nothing is stored. 404 when the tenant has no watermark, 422 for files that aren't images or a watermark that can't be read.
+- `Dam.config.watermark_for`, `->(tenant) { Hash or nil }`: the watermark's image bytes, `opacity`, `scale` (width as a fraction of the image width) and `position` (one of nine). Default: `nil`, no watermark. Watermarked copies leave out the image's EXIF, XMP and IPTC metadata (GPS location, camera...), keeping only the colour profile, unless the hash sets `keep_metadata: true`.
+- `Dam::ApplyWatermark`, which does the stamping, with `.box` and `.placement` for previews that must match it.
+
 ## 0.7.0
 
 ### Removed

@@ -112,6 +112,7 @@ Other settings:
 | `find_tenant_user` | `tenant.users.find(id)` | Finds a tenant's user, e.g. when adding group members |
 | `import_user_for` | `tenant.users.first` | Who owns files a watched folder imports |
 | `storage_service_for` | `nil` (default service) | Active Storage service for generated files |
+| `watermark_for` | `nil` (no watermark) | `->(tenant) { Hash or nil }`: the watermark for `GET /assets/:id/watermarked`; see [Watermarks](#watermarks) |
 | `serialize_user`, `serialize_tenant` | `{ id: }` | How an asset's user and tenant appear in responses |
 | `ai_provider` | `nil` (from ENV) | AI auto-tagging provider; see [AI auto-tagging](#ai-auto-tagging) |
 | `ai_request_wrapper`, `ai_retryable_errors` | Pass-through, none | Wraps every AI request, e.g. for rate limiting; errors listed are retried |
@@ -169,7 +170,7 @@ Dam.feature_flags[:desktop_sync] = true
 
 | Resource | Endpoints |
 |---|---|
-| Assets | `GET/POST /assets`; `GET/PATCH/DELETE /assets/:id`; `GET /assets/search`, `/assets/recycle_bin`; `POST /assets/:id/restore`, `DELETE /assets/:id/purge`; `POST /assets/:id/add_tag`, `DELETE /assets/:id/remove_tag`; `POST /assets/:id/derivatives`, `GET /assets/:id/lineage`; `POST /assets/:id/generate_poster_frame`; `GET /assets/:id/stream`, `/assets/:id/stream_url`; `POST /assets/:id/auto_tag`, `/detect_faces`, `GET /assets/:id/faces` |
+| Assets | `GET/POST /assets`; `GET/PATCH/DELETE /assets/:id`; `GET /assets/search`, `/assets/recycle_bin`; `POST /assets/:id/restore`, `DELETE /assets/:id/purge`; `POST /assets/:id/add_tag`, `DELETE /assets/:id/remove_tag`; `POST /assets/:id/derivatives`, `GET /assets/:id/lineage`; `POST /assets/:id/generate_poster_frame`; `GET /assets/:id/stream`, `/assets/:id/stream_url`, `/assets/:id/watermarked`; `POST /assets/:id/auto_tag`, `/detect_faces`, `GET /assets/:id/faces` |
 | Tags | `GET/POST /tags`, `GET/PATCH/DELETE /tags/:id`, `GET /tags/popular`, `/tags/search` |
 | Collections | `/collections` (CRUD), `POST /collections/:id/add_asset`, `DELETE /collections/:id/remove_asset`, `GET /collections/public_collections` |
 | Smart folders | `/smart_folders` (CRUD), `GET /smart_folders/:id/assets`, `POST /smart_folders/:id/pin`, `/unpin`, `GET /smart_folders/sidebar` |
@@ -204,6 +205,30 @@ The URL only works for that asset and expires at `expires_at`. It is either:
 `/stream` responses carry `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`, and CORS headers only for `config.stream_allowed_origins`.
 
 CORS matters when a page on another origin reads the file with fetch/XHR (e.g. hls.js), or through a `<video>` or `<audio>` element that sets `crossOrigin` (e.g. to draw frames on a canvas). For signed stream URLs, list that origin in `config.stream_allowed_origins`. For presigned storage URLs, the storage bucket answers instead: give it a CORS rule that allows the origin for `GET` with the `Range` header, and exposes `Content-Range`, `Content-Length` and `Accept-Ranges`. Elements without `crossOrigin` need neither.
+
+### Watermarks
+
+`GET /assets/:id/watermarked` sends a copy of an image with the tenant's watermark stamped on it, as an attachment. Nothing is stored and the original is unchanged. Videos aren't supported (422).
+
+Your app supplies the watermark:
+
+```ruby
+config.watermark_for = lambda do |tenant|
+  next unless tenant.watermark_enabled? && tenant.logo.attached?
+
+  { image: tenant.logo.download, opacity: 0.5, scale: 0.2, position: "bottom_right" }
+end
+```
+
+- `image`: the watermark file's bytes. Use a PNG with transparency (WebP and JPEG also work). SVG only works where libvips's SVG loader is allowed, and Active Storage turns it off.
+- `opacity`: `0.0` to `1.0`.
+- `scale`: the watermark's width as a fraction of the image's width (`0.01` to `1.0`). A tall watermark is shrunk further to fit the image's height less the margins.
+- `position`: one of `Dam::ApplyWatermark::POSITIONS`: `top_left`, `top_center`, `top_right`, `middle_left`, `center`, `middle_right`, `bottom_left`, `bottom_center`, `bottom_right`. The margin from the edges is 3% of the image's shorter side.
+- `keep_metadata` (optional): watermarked copies are usually sent outside the organization, so their EXIF, XMP and IPTC metadata (GPS location, camera, author...) is removed and only the colour profile kept. Pass `true` to keep it.
+
+Return `nil` and the endpoint answers 404. To preview the result without the API, `Dam::ApplyWatermark.box` and `.placement` give the watermark's size and position for an image's dimensions.
+
+JPEG, PNG and WebP files keep their format; other images (HEIC, TIFF, ...) come back as JPEG and GIFs as PNG (first frame).
 
 ### Watched folder scans
 
