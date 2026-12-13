@@ -33,7 +33,7 @@ module Dam::Api
       end
 
       def show
-        @tag = tenant_scope(Dam::Tag).find_by(name: params[:id]) || tenant_scope(Dam::Tag).find(params[:id])
+        @tag = Dam::Tag.find_named(params[:id], tenant: Dam.current_tenant) || tenant_scope(Dam::Tag).find(params[:id])
         @assets = @tag.assets.not_deleted.includes(:user, :tags).page(params[:page]).per(params[:per_page] || 20)
 
         render_success({
@@ -93,9 +93,8 @@ module Dam::Api
           return
         end
 
-        @tag = tenant_scope(Dam::Tag).find_or_create_by(name: params[:tag][:name].downcase.strip) do |tag|
-          tag.tenant = Dam.current_tenant
-        end
+        # Reuses the tenant's tag with this name in any case; a new tag keeps the spelling given.
+        @tag = Dam::Tag.find_or_create_named(params[:tag][:name], tenant: Dam.current_tenant)
 
         if @tag.persisted?
           render_success(Dam::TagSerializer.flat(@tag), :created)

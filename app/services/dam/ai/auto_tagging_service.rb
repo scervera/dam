@@ -100,8 +100,9 @@ module Dam
         existing = Array(data["existing_tags"]).map { |s| s.to_s.strip }.reject(&:blank?)
         new_tags = Array(data["new_tags"]).map { |s| sanitize_tag_name(s.to_s) }.reject(&:blank?)
 
-        combined = (existing + new_tags).uniq
-        combined = combined.select { |name| existing_tag_names.include?(name) || valid_tag_name?(name) }
+        combined = (existing + new_tags).uniq { |name| Dam::Tag.lookup_key(name) }
+        known = existing_tag_names.map { |name| Dam::Tag.lookup_key(name) }
+        combined = combined.select { |name| known.include?(Dam::Tag.lookup_key(name)) || valid_tag_name?(name) }
         combined.first(max_tags)
       end
 

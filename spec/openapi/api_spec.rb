@@ -34,7 +34,7 @@ RSpec.describe "DAM API" do
   # --- Assets
   filters = {
     q: text[string, "Matches names, tags and people"], category: text[string, "image, video, audio or document"],
-    file_type: text[string, "MIME type"], tag: text[string, "Tag name"],
+    file_type: text[string, "MIME type"], tag: text[string, "Tag name, in any case"],
     "tag_ids[]": text[list(integer), "Assets with any of these tags"],
     updated_since: text[time, "Only assets changed at or after this time, ordered by updated_at and id. Deletions are not listed."],
     order: text[string.merge(enum: [ "updated_at,id" ]), "Default: by id"]
@@ -141,7 +141,9 @@ RSpec.describe "DAM API" do
   path "/assets/{id}/add_tag" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_asset.id }
-    endpoint :post, "Tag an asset", id: "addAssetTag", tag: "Assets", returns: ref(:TaggedAsset), takes: object({ tag_name: string }) do
+    endpoint :post, "Tag an asset", id: "addAssetTag", tag: "Assets", returns: ref(:TaggedAsset), takes: object({ tag_name: string }),
+             about: "Adds the tenant's tag with this name, ignoring case; if there is none, creates one spelled as given. " \
+                    "422 when the name is not a valid tag name." do
       let(:body) { { tag_name: "easter" } }
     end
   end
@@ -211,7 +213,9 @@ RSpec.describe "DAM API" do
   path "/tags" do
     endpoint :get, "List tags", id: "listTags", tag: "Tags", query: paging, returns: object({ data: list(ref(:Tag)), meta: ref(:PageMeta) })
     endpoint :post, "Find or create a tag", id: "createTag", tag: "Tags", status: 201, returns: ref(:Tag),
-             takes: object({ tag: object({ name: string }) }) do
+             takes: object({ tag: object({ name: string }) }),
+             about: "Returns the tenant's tag with this name, ignoring case; if there is none, creates one spelled as given. " \
+                    "Tag names are unique per tenant regardless of case." do
       let(:body) { { tag: { name: "easter" } } }
     end
   end

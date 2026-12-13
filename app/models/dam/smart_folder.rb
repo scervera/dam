@@ -97,24 +97,28 @@ module Dam
     def matches_asset?(asset)
       return false unless has_tags?
 
-      asset_tags = asset.tag_names
+      # Tag names match regardless of case, as tags do.
+      asset_tags = asset.tag_names.map { |name| ::Dam::Tag.lookup_key(name) }
+      wanted = tag_names.map { |name| ::Dam::Tag.lookup_key(name) }
 
       if match_logic == "all"
-        tag_names.all? { |tag| asset_tags.include?(tag) }
+        wanted.all? { |tag| asset_tags.include?(tag) }
       else
-        tag_names.any? { |tag| asset_tags.include?(tag) }
+        wanted.any? { |tag| asset_tags.include?(tag) }
       end
     end
 
     private
 
     def assets_query(viewing_user)
-      base_query = ::Dam::Asset.not_deleted.where(tenant: tenant).joins(:tags).where(tags: { name: tag_names, tenant: tenant }).distinct
+      # Tag names match regardless of case, as tags do.
+      base_query = ::Dam::Asset.not_deleted.where(tenant: tenant).joins(:tags)
+        .merge(::Dam::Tag.where(tenant: tenant).named(tag_names)).distinct
 
       if match_logic == "all"
-        tag_names.each do |tag_name|
+        tag_names.uniq { |name| ::Dam::Tag.lookup_key(name) }.each do |tag_name|
           base_query = base_query.where(
-            id: ::Dam::Asset.where(tenant: tenant).joins(:tags).where(tags: { name: tag_name, tenant: tenant }).select(:id)
+            id: ::Dam::Asset.where(tenant: tenant).joins(:tags).merge(::Dam::Tag.where(tenant: tenant).named(tag_name)).select(:id)
           )
         end
       end

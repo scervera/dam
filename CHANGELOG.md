@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Tag names are compared without regard to case. Adding "beach" to an asset (`POST /assets/:id/add_tag`, `POST /tags`, upload `asset[tag_names][]`, drop zone preset tags, watched folder auto-tags, AI auto-tagging) now reuses an existing "Beach" instead of creating a second tag. Before, `add_tag` and `POST /tags` lowercased the name and looked it up exactly, so they created duplicates of tags with capitals and could never add one to an asset.
+- Smart folders match their tag names in any case, for their contents, `asset_count` and `matches_asset?`. So does the `GET /assets?tag=` filter, and `GET /tags/:name`.
+- `POST /assets/:id/add_tag` answers 422 with the validation errors when the name isn't a valid tag name, instead of 200 with the asset unchanged.
+
+### Changed
+- A new tag keeps the spelling it was created with ("Summer Trip"), stripped of surrounding spaces. `add_tag`, `POST /tags` and uploads no longer lowercase it. Existing tags keep their names.
+- Tag names are unique per tenant regardless of case: the validation is case-insensitive, and new installs get a unique index on `(tenant_id, LOWER(name))`.
+
+### Added
+- `Dam::Tag.find_named(name, tenant:)`, `Dam::Tag.find_or_create_named(name, tenant:)`, the `Dam::Tag.named(names)` scope and `Dam::Tag.lookup_key(name)`.
+- `Dam::Tag.merge_case_duplicates!` merges tags that differ only by case into the one on the most assets (then the oldest). It moves their assets to it, touching each asset whose tags change, and renames them in smart folders.
+
+### Upgrading
+Add a migration that merges existing duplicates and replaces the tag index:
+
+```ruby
+class MakeDamTagNamesCaseInsensitive < ActiveRecord::Migration[8.1]
+  def up
+    Dam::Tag.reset_column_information
+    Dam::Tag.merge_case_duplicates!
+    remove_index :dam_tags, name: "index_dam_tags_on_tenant_id_and_name", if_exists: true
+    add_index :dam_tags, "tenant_id, LOWER(name)", unique: true, name: "index_dam_tags_on_tenant_id_and_lower_name"
+  end
+
+  def down
+    remove_index :dam_tags, name: "index_dam_tags_on_tenant_id_and_lower_name"
+    add_index :dam_tags, [ :tenant_id, :name ], unique: true, name: "index_dam_tags_on_tenant_id_and_name"
+  end
+end
+```
+
+Without it, tags already duplicated by case keep working, but saving one fails validation until they are merged.
+
 ## 0.5.1
 
 ### Fixed

@@ -282,15 +282,13 @@ module Dam::Api
         Rails.logger.info "🔍 ADD_TAG_DEBUG: Starting add_tag for asset #{@asset.id}"
         Rails.logger.info "🔍 ADD_TAG_DEBUG: Tag name param: #{params[:tag_name]}"
 
-        tag_name = params[:tag_name].downcase.strip
-        Rails.logger.info "🔍 ADD_TAG_DEBUG: Processed tag name: '#{tag_name}'"
-
-        # Use tenant_scope to ensure we only find/create tags for the current tenant
-        tag = tenant_scope(Dam::Tag).find_or_create_by(name: tag_name) do |t|
-          t.tenant = Dam.current_tenant
-          t.tenant_id = Dam.current_tenant.id
-        end
+        # Reuses the tenant's tag with this name in any case; a new tag keeps the spelling given.
+        tag = Dam::Tag.find_or_create_named(params[:tag_name], tenant: Dam.current_tenant)
         Rails.logger.info "🔍 ADD_TAG_DEBUG: Tag found/created: #{tag.inspect}"
+        unless tag.persisted?
+          render_error(tag.errors.full_messages.join(", "), :unprocessable_entity)
+          return
+        end
 
         unless @asset.tags.include?(tag)
           # Explicitly create AssetTag to ensure tenant_id is set
@@ -686,7 +684,7 @@ module Dam::Api
             assets = join_file_blob(assets).where(active_storage_blobs: { content_type: ft })
           end
         end
-        assets = assets.joins(:tags).where(tags: { name: params[:tag], tenant: Dam.current_tenant }) if params[:tag].present?
+        assets = assets.joins(:tags).merge(Dam::Tag.where(tenant: Dam.current_tenant).named(params[:tag])) if params[:tag].present?
 
         # Filter by multiple tag IDs (assets that have ANY of the given tags)
         tag_ids = Array(params[:tag_ids]).reject(&:blank?).map(&:to_i).uniq
