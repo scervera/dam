@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+- **Network drops into watched folders.** People upload into a watched folder over the network, through a server the host runs (for example WebDAV), and each file is imported as the person who dropped it. See "Network drops" in the README.
+  - New watched folder attributes: `network_drops` (default `false`), `drop_access` (`"writers"` or `"groups"`), `drop_group_ids` and `dav_slug` (made from the name on create, unique per tenant, never changed). The watched folder JSON also has `dav_url`. `network_drops`, `drop_access` and `drop_group_ids` are accepted in `watched_folder` params.
+  - `Dam::WatchedFolder#drop_allowed?(user)`, `#drop_dir`, `#drop_dir_for(user)`, `#dav_url` and `.assign_missing_dav_slugs!`.
+  - `Dam.config.drop_root`, `network_drops_unavailable_reason` and `dav_url_for`. Turning `network_drops` on is refused (422 with the reason) without a `drop_root`, or while `network_drops_unavailable_reason` returns one.
+  - Notification types `file_dropped` and `drop_refused` (`Dam::WatchFolderNotification.create_file_dropped` and `.create_drop_refused`). `file_imported` notifications of drops carry `metadata.dropped_by`.
+- `Dam.config.watched_file_settle_seconds` (default 10).
+
+### Changed
+- **Scans leave files that may still be arriving for a later scan**: a file modified less than `watched_file_settle_seconds` ago isn't imported yet. Set it to `0` for the old behaviour.
+- **Scans ignore system clutter**: dot-files (`.DS_Store`, `._*`), `Thumbs.db`, `desktop.ini` and `~$*` files are no longer counted or imported.
+
+### Upgrading
+Add a migration:
+
+```ruby
+class AddNetworkDropsToDamWatchedFolders < ActiveRecord::Migration[8.1]
+  def up
+    change_table :dam_watched_folders, bulk: true do |t|
+      t.boolean :network_drops, default: false, null: false
+      t.string :drop_access, default: "writers", null: false
+      t.json :drop_group_ids, default: [], null: false
+      t.string :dav_slug
+    end
+    add_index :dam_watched_folders, %i[tenant_id dav_slug], unique: true
+    Dam::WatchedFolder.reset_column_information
+    Dam::WatchedFolder.assign_missing_dav_slugs!
+  end
+
+  def down
+    remove_index :dam_watched_folders, %i[tenant_id dav_slug]
+    change_table :dam_watched_folders, bulk: true do |t|
+      t.remove :network_drops, :drop_access, :drop_group_ids, :dav_slug
+    end
+  end
+end
+```
+
+Deleting a watched folder leaves its drop directory (`<drop_root>/<id>`); remove it yourself if anything was still waiting there.
+
 ## 0.8.0
 
 ### Added

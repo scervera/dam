@@ -26,19 +26,17 @@ module Dam
         raise "Folder is not accessible: #{folder.path}"
       end
 
-      # Files in the folder itself (not subfolders). Dir.children, unlike Dir.glob, treats
-      # characters like [ and { in the folder path literally.
-      files = Dir.children(folder.path).sort
-                 .map { |name| File.join(folder.path, name) }
-                 .select { |f| File.file?(f) }
-                 .select { |f| File.size(f) <= folder.max_file_size_bytes }
+      # Files in the folder itself (not subfolders), then its network drops. Files that may
+      # still be arriving, and system clutter (.DS_Store, ._*, Thumbs.db...), are left out.
+      folder_files = Dam::WatchedFolderFiles.new(folder)
+      entries = folder_files.entries
 
-      scan.update!(files_found: files.count)
+      scan.update!(files_found: entries.count)
 
-      # Process files in batches
-      files.each_slice(100) do |file_batch|
-        process_file_batch(file_batch, folder, scan)
+      entries.each_slice(100) do |batch|
+        process_file_batch(batch, folder, scan)
       end
+      folder_files.clean_drop_dirs
 
       # Mark scan as completed
       scan.mark_completed!
@@ -83,12 +81,14 @@ module Dam
 
   private
 
-  def process_file_batch(files, folder, scan)
-    files.each do |file_path|
+  def process_file_batch(entries, folder, scan)
+    entries.each do |entry|
+      file_path = entry.path
       begin
-        if import_file(file_path, folder, scan) == :imported
+        dropped_by = drop_user(folder, entry.dropped_by_id) if entry.drop?
+        if import_file(file_path, folder, scan, drop: entry.drop?, dropped_by: dropped_by) == :imported
           scan.increment_files_processed!
-          Dam::WatchFolderNotification.create_file_imported(folder, file_path)
+          Dam::WatchFolderNotification.create_file_imported(folder, file_path, dropped_by: dropped_by)
         else
           scan.increment_files_skipped!
         end
@@ -104,13 +104,34 @@ module Dam
     end
   end
 
+  # The user a network drop is credited to: whoever uploaded it, or the import user when
+  # that account is gone or disabled.
+  def drop_user(folder, user_id)
+    @drop_users ||= {}
+    return @drop_users[user_id] if @drop_users.key?(user_id)
+
+    user = begin
+      Dam.config.find_tenant_user.call(folder.tenant, user_id)
+    rescue ActiveRecord::RecordNotFound
+      nil
+    end
+    @drop_users[user_id] = user unless user.nil? || user.try(:disabled?)
+  end
+
   # Imports one file. Returns :imported, or :skipped for files that are too large, of an
-  # unsupported type, or already imported.
-  def import_file(file_path, folder, scan)
-    keep_originals = Dam.config.watched_folder_keep_originals
+  # unsupported type, or already imported. Network drops (drop: true) are always removed
+  # once imported, and when too large or of an unsupported type; dropped_by owns the asset.
+  def import_file(file_path, folder, scan, drop: false, dropped_by: nil)
+    keep_originals = drop ? false : Dam.config.watched_folder_keep_originals
     file_name = File.basename(file_path)
 
     file_size = File.size(file_path)
+    if drop && file_size > folder.max_file_size_bytes
+      Dam::WatchFolderNotification.create_size_limit_exceeded(folder, file_path, file_size)
+      remove_oversized_file(file_path, folder)
+      return :skipped
+    end
+
     max_file_size = Dam::Asset.max_file_size_limit
     if file_size > max_file_size
       Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Skipping #{file_name}: #{(file_size / 1.megabyte.to_f).round(1)} MB is over the #{(max_file_size / 1.gigabyte.to_f).round(2)} GB limit"
@@ -123,6 +144,11 @@ module Dam
     mime_type = File.open(file_path, "rb") { |io| Marcel::MimeType.for(io, name: file_name) }
     unless Dam::Asset.new.accepted_types.include?(mime_type)
       Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Skipping #{file_name}: unsupported type #{mime_type}"
+      # A drop area is private staging: an unsupported file would wait there forever.
+      if drop
+        Dam::WatchFolderNotification.create_file_import_failed(folder, file_path, "#{mime_type} files can't be imported")
+        remove_unsupported_drop(file_path)
+      end
       return :skipped
     end
 
@@ -134,8 +160,9 @@ module Dam
       return :skipped
     end
 
-    # The user auto-imported files are attributed to.
-    tenant_user = Dam.config.import_user_for.call(folder.tenant)
+    # The user auto-imported files are attributed to: the uploader of a network drop,
+    # otherwise the host's import user.
+    tenant_user = dropped_by || Dam.config.import_user_for.call(folder.tenant)
 
     unless tenant_user
       Rails.logger.error "❌ WATCHED_FOLDER_SCAN_JOB: No active user found for tenant #{folder.tenant.name}. Cannot create asset."
@@ -195,6 +222,13 @@ module Dam
     Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Deleted oversized file #{File.basename(file_path)} from the watched folder"
   rescue SystemCallError => e
     Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Couldn't delete oversized file #{file_path}: #{e.message}"
+  end
+
+  def remove_unsupported_drop(file_path)
+    File.delete(file_path)
+    Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Deleted unsupported dropped file #{File.basename(file_path)}"
+  rescue SystemCallError => e
+    Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Couldn't delete unsupported dropped file #{file_path}: #{e.message}"
   end
 
   def apply_auto_tags(asset, folder)

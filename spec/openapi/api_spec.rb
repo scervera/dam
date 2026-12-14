@@ -458,7 +458,8 @@ RSpec.describe "DAM API" do
   # --- Watched folders
   watched_folder_fields = object({ watched_folder: object(
     { name: string, path: string, scan_frequency_value: integer, scan_frequency_unit: string.merge(enum: %w[minutes hours days]),
-      active: boolean, max_file_size_bytes: integer, auto_tags: string }
+      active: boolean, max_file_size_bytes: integer, auto_tags: string, network_drops: boolean,
+      drop_access: string.merge(enum: %w[writers groups]), drop_group_ids: { type: :array, items: integer } }
   ).except(:required) })
 
   path "/watched_folders" do

@@ -2345,6 +2345,17 @@ paths:
                       type: integer
                     auto_tags:
                       type: string
+                    network_drops:
+                      type: boolean
+                    drop_access:
+                      type: string
+                      enum:
+                      - writers
+                      - groups
+                    drop_group_ids:
+                      type: array
+                      items:
+                        type: integer
               required:
               - watched_folder
         required: true
@@ -2419,6 +2430,17 @@ paths:
                       type: integer
                     auto_tags:
                       type: string
+                    network_drops:
+                      type: boolean
+                    drop_access:
+                      type: string
+                      enum:
+                      - writers
+                      - groups
+                    drop_group_ids:
+                      type: array
+                      items:
+                        type: integer
               required:
               - watched_folder
         required: true
@@ -3797,6 +3819,22 @@ components:
             type: string
         unread_notifications_count:
           type: integer
+        network_drops:
+          type: boolean
+        drop_access:
+          type: string
+          enum:
+          - writers
+          - groups
+        drop_group_ids:
+          type: array
+          items:
+            type: integer
+        dav_slug:
+          type: string
+        dav_url:
+          type: string
+          nullable: true
       required:
       - id
       - name
@@ -3818,6 +3856,11 @@ components:
       - max_file_size_display
       - auto_tag_names
       - unread_notifications_count
+      - network_drops
+      - drop_access
+      - drop_group_ids
+      - dav_slug
+      - dav_url
     FolderScan:
       type: object
       properties:

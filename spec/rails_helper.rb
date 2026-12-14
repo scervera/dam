@@ -11,6 +11,9 @@ rescue ActiveRecord::PendingMigrationError => e
   abort e.to_s.strip
 end
 
+# Spec files are written just before each scan; specs that test settling set it themselves.
+Dam.config.watched_file_settle_seconds = 0
+
 RSpec.configure do |config|
   config.use_transactional_fixtures = true
   config.infer_spec_type_from_file_location!

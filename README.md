@@ -120,6 +120,10 @@ Other settings:
 | `watched_folder_roots` | `nil` (any path) | Directories watched folders may point into, e.g. `[ "/watched" ]` |
 | `watched_folder_keep_originals` | `false` | `true` leaves imported files in the watched folder (read-only archives); `false` moves them into the DAM |
 | `watched_folder_scheduler` | `:self_enqueue` | How `Dam::WatchedFolderSchedulerJob` repeats; see below |
+| `watched_file_settle_seconds` | `10` | A file must be unchanged this long before a scan imports it |
+| `drop_root` | `nil` (off) | Where network drops are written; see "Network drops" below |
+| `network_drops_unavailable_reason` | `->(tenant) { nil }` | Why network drops can't be turned on (e.g. no HTTPS), or `nil` |
+| `dav_url_for` | `->(folder) { nil }` | The address of a folder's network drop share, returned as `dav_url` |
 | `stream_url_strategy` | `:auto` | What `GET /assets/:id/stream_url` returns: `:auto` (presigned storage URL, or a signed stream URL on the Disk service), `:storage` or `:signed` |
 | `stream_url_ttl` | 15 minutes | Lifetime of presigned storage URLs |
 | `stream_token_ttl` | 2 hours | Lifetime of signed stream tokens (`?st=`) |
@@ -243,6 +247,18 @@ Watched folders are scanned by `Dam::WatchedFolderSchedulerJob`. It runs in one 
       class: Dam::WatchedFolderSchedulerJob
       schedule: every 30 seconds
   ```
+
+Scans skip files that may still be arriving (modified less than `watched_file_settle_seconds` ago) and never import system clutter: dot-files (`.DS_Store`, `._*`), `Thumbs.db`, `desktop.ini` and `~$*` files.
+
+### Network drops
+
+People can upload into a watched folder over the network, through a server your app runs (for example WebDAV) that writes each person's uploads to `<drop_root>/<folder id>/<user id>/`. The gem decides who may drop and imports the files; serving the protocol and signing people in is up to your app.
+
+- A watched folder has `network_drops` (off by default), `drop_access` (`"writers"`: everyone who can upload, or `"groups"`: only members of `drop_group_ids`) and a `dav_slug`, made once from its name and kept when it is renamed (use it in the share's URL).
+- `folder.drop_allowed?(user)` tells your server whether a user may drop into a folder: drops on, folder active, the user a `dam_writer?` who isn't disabled, and with `"groups"` a member of one of the groups. Viewers never can.
+- `folder.drop_dir_for(user)` is the directory to serve that user. Each person only sees their own uploads.
+- Scans read every user's drop directory recursively, credit each file to its uploader (or `import_user_for` if that account is gone or disabled) and always delete drops after import, whatever `watched_folder_keep_originals` says. Oversized and unsupported drops are removed with a notification. Leftover clutter, empty files and empty folders are cleaned up after an hour.
+- Record uploads and refused sign-ins with `Dam::WatchFolderNotification.create_file_dropped` and `create_drop_refused`, so they show in the folder's notifications.
 
 ## AI auto-tagging
 

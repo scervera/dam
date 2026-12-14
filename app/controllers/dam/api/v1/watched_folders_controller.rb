@@ -6,28 +6,12 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
   # GET /api/watched_folders
   def index
     @watched_folders = tenant_scope(Dam::WatchedFolder).order(:name)
-    response_data = @watched_folders.map do |folder|
-      folder.as_json(only: [ :id, :name, :path, :scan_frequency_value, :scan_frequency_unit, :active, :max_file_size_bytes, :auto_tags, :last_scanned_at, :next_scan_at, :total_files_found, :total_files_processed, :total_errors, :created_at, :updated_at ]).merge(
-        can_scan: folder.can_scan?,
-        scan_frequency_display: folder.scan_frequency_display,
-        max_file_size_display: folder.max_file_size_display,
-        auto_tag_names: folder.auto_tag_names,
-        unread_notifications_count: folder.watch_folder_notifications.where(status: "unread").count
-      )
-    end
-    render json: response_data.to_json
+    render json: @watched_folders.map { |folder| folder_json(folder) }
   end
 
   # GET /api/watched_folders/:id
   def show
-    response_data = @watched_folder.as_json(only: [ :id, :name, :path, :scan_frequency_value, :scan_frequency_unit, :active, :max_file_size_bytes, :auto_tags, :last_scanned_at, :next_scan_at, :total_files_found, :total_files_processed, :total_errors, :created_at, :updated_at ]).merge(
-      can_scan: @watched_folder.can_scan?,
-      scan_frequency_display: @watched_folder.scan_frequency_display,
-      max_file_size_display: @watched_folder.max_file_size_display,
-      auto_tag_names: @watched_folder.auto_tag_names,
-      unread_notifications_count: @watched_folder.watch_folder_notifications.where(status: "unread").count
-    )
-    render json: response_data.to_json
+    render json: folder_json(@watched_folder)
   end
 
   # POST /api/watched_folders
@@ -35,14 +19,7 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
     @watched_folder = Dam::WatchedFolder.new(watched_folder_params.merge(tenant: Dam.current_tenant))
 
     if @watched_folder.save
-      response_data = @watched_folder.as_json(only: [ :id, :name, :path, :scan_frequency_value, :scan_frequency_unit, :active, :max_file_size_bytes, :auto_tags, :last_scanned_at, :next_scan_at, :total_files_found, :total_files_processed, :total_errors, :created_at, :updated_at ]).merge(
-        can_scan: @watched_folder.can_scan?,
-        scan_frequency_display: @watched_folder.scan_frequency_display,
-        max_file_size_display: @watched_folder.max_file_size_display,
-        auto_tag_names: @watched_folder.auto_tag_names,
-        unread_notifications_count: 0
-      )
-      render json: response_data.to_json, status: :created
+      render json: folder_json(@watched_folder), status: :created
     else
       render json: { errors: @watched_folder.errors.full_messages }, status: :unprocessable_entity
     end
@@ -51,14 +28,7 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
   # PATCH/PUT /api/watched_folders/:id
   def update
     if @watched_folder.update(watched_folder_params)
-      response_data = @watched_folder.as_json(only: [ :id, :name, :path, :scan_frequency_value, :scan_frequency_unit, :active, :max_file_size_bytes, :auto_tags, :last_scanned_at, :next_scan_at, :total_files_found, :total_files_processed, :total_errors, :created_at, :updated_at ]).merge(
-        can_scan: @watched_folder.can_scan?,
-        scan_frequency_display: @watched_folder.scan_frequency_display,
-        max_file_size_display: @watched_folder.max_file_size_display,
-        auto_tag_names: @watched_folder.auto_tag_names,
-        unread_notifications_count: @watched_folder.watch_folder_notifications.where(status: "unread").count
-      )
-      render json: response_data.to_json
+      render json: folder_json(@watched_folder)
     else
       render json: { errors: @watched_folder.errors.full_messages }, status: :unprocessable_entity
     end
@@ -118,6 +88,21 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
 
   private
 
+  FOLDER_FIELDS = %i[id name path scan_frequency_value scan_frequency_unit active max_file_size_bytes auto_tags
+                     last_scanned_at next_scan_at total_files_found total_files_processed total_errors
+                     network_drops drop_access drop_group_ids dav_slug created_at updated_at].freeze
+
+  def folder_json(folder)
+    folder.as_json(only: FOLDER_FIELDS).merge(
+      can_scan: folder.can_scan?,
+      scan_frequency_display: folder.scan_frequency_display,
+      max_file_size_display: folder.max_file_size_display,
+      auto_tag_names: folder.auto_tag_names,
+      unread_notifications_count: folder.unread_notifications_count,
+      dav_url: folder.dav_url
+    )
+  end
+
   def require_watched_folder_manager!
     return if current_user.admin? || current_user.tenant_owner?
 
@@ -131,7 +116,7 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
   def watched_folder_params
     params.require(:watched_folder).permit(
       :name, :path, :scan_frequency_value, :scan_frequency_unit,
-      :active, :max_file_size_bytes, :auto_tags
+      :active, :max_file_size_bytes, :auto_tags, :network_drops, :drop_access, drop_group_ids: []
     )
   end
 end
