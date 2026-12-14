@@ -29,6 +29,12 @@ Dam.configure do |config|
   # or :external (schedule Dam::WatchedFolderSchedulerJob yourself, e.g. config/recurring.yml).
   # config.watched_folder_scheduler = :external
 
+  # Network drops into watched folders (served by you, e.g. over WebDAV): uploads go to
+  # <drop_root>/<folder id>/<user id>/ and are imported as that user.
+  # config.drop_root = "/drops"
+  # config.network_drops_unavailable_reason = ->(tenant) { "Needs HTTPS" unless ENV["APP_URL"].to_s.start_with?("https://") }
+  # config.dav_url_for = ->(folder) { "#{ENV['APP_URL']}/dav/#{folder.dav_slug}/" }
+
   # AI auto-tagging is configured with ENV: DAM_AI_PROVIDER (openai, anthropic or
   # openai_compatible), DAM_AI_MODEL, DAM_AI_API_KEY, DAM_AI_BASE_URL. Add the provider's
   # gem ("ruby-openai" or "anthropic") to your Gemfile. Or pass your own adapter:

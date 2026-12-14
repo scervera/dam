@@ -13,6 +13,8 @@ module Dam
       file_deletion_failed
       folder_inaccessible
       size_limit_exceeded
+      file_dropped
+      drop_refused
     ].freeze
 
     # Associations
@@ -33,7 +35,8 @@ module Dam
     scope :recent, -> { order(created_at: :desc) }
 
     # Class methods
-    def self.create_file_imported(folder, file_path)
+    # dropped_by: the user who uploaded the file over the network, if it was a network drop.
+    def self.create_file_imported(folder, file_path, dropped_by: nil)
       create!(
         watched_folder: folder,
         tenant: folder.tenant,
@@ -41,7 +44,37 @@ module Dam
         title: "File Imported",
         message: "Successfully imported #{File.basename(file_path)}",
         file_path: file_path,
-        status: "unread"
+        status: "unread",
+        metadata: dropped_by ? { dropped_by: Dam.config.serialize_user.call(dropped_by) } : nil
+      )
+    end
+
+    # A file uploaded into the folder over the network (recorded by the host when the upload
+    # arrives; the scan imports it later).
+    def self.create_file_dropped(folder, user:, file_name:, size:, ip:)
+      create!(
+        watched_folder: folder,
+        tenant: folder.tenant,
+        type: "file_dropped",
+        title: "File Dropped",
+        message: "#{file_name} was dropped over the network",
+        file_path: file_name,
+        status: "unread",
+        metadata: { dropped_by: Dam.config.serialize_user.call(user), size: size, ip: ip }
+      )
+    end
+
+    # A network sign-in or upload into the folder that was refused. email is what the client
+    # sent, which may not be an account.
+    def self.create_drop_refused(folder, reason:, ip:, email: nil)
+      create!(
+        watched_folder: folder,
+        tenant: folder.tenant,
+        type: "drop_refused",
+        title: "Network Drop Refused",
+        message: "Refused #{email.presence || 'a connection'} from #{ip}: #{reason}",
+        status: "unread",
+        metadata: { reason: reason, ip: ip, email: email.presence }.compact
       )
     end
 

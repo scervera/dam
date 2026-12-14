@@ -17,6 +17,13 @@ module Dam
     validates :max_file_size_bytes, presence: true,
               numericality: { greater_than: 0, less_than_or_equal_to: 100.gigabytes }
 
+    validates :drop_access, inclusion: { in: %w[writers groups] }
+    validates :dav_slug, presence: true, format: { with: /\A[a-z0-9][a-z0-9-]*\z/ },
+                         uniqueness: { scope: :tenant_id }, length: { maximum: 64 }
+    validate :dav_slug_unchanged, on: :update
+    validate :drop_groups_valid, if: -> { will_save_change_to_drop_group_ids? || will_save_change_to_drop_access? || will_save_change_to_network_drops? }
+    validate :network_drops_available, if: -> { network_drops? && will_save_change_to_network_drops? }
+
     # Constants
     SCAN_FREQUENCY_UNITS = %w[minutes hours days].freeze
 
@@ -26,6 +33,8 @@ module Dam
 
     # Callbacks
     before_validation :normalize_path
+    before_validation :normalize_drop_group_ids
+    before_validation :assign_dav_slug, if: -> { dav_slug.blank? }
     after_create :schedule_next_scan
     after_update :reschedule_if_frequency_changed
 
@@ -95,7 +104,85 @@ module Dam
       true
     end
 
+    # Network drops
+
+    # Gives every folder without one a slug (folders created before network drops). Run once
+    # after adding the columns.
+    def self.assign_missing_dav_slugs!
+      where(dav_slug: nil).find_each { |folder| folder.update_columns(dav_slug: folder.send(:unique_dav_slug)) }
+    end
+
+    # Whether user may upload into this folder over the network: drops on, folder active,
+    # the user can upload, and (with drop_access "groups") is in one of drop_group_ids.
+    # Viewers never can.
+    def drop_allowed?(user)
+      return false unless network_drops? && active? && Dam.config.drop_root.present?
+      return false if user.nil? || user.try(:disabled?) || user.tenant != tenant
+      return false unless user.dam_writer?(tenant)
+      return true if drop_access == "writers"
+
+      Dam::GroupMembership.where(user_id: user.id, group_id: drop_group_ids).exists?
+    end
+
+    # Where this folder's network uploads go: one directory per user under it.
+    def drop_dir
+      File.join(Dam.config.drop_root.to_s, id.to_s) if Dam.config.drop_root.present?
+    end
+
+    def drop_dir_for(user)
+      File.join(drop_dir, user.id.to_s) if drop_dir
+    end
+
+    def dav_url
+      Dam.config.dav_url_for.call(self) if network_drops?
+    end
+
     private
+
+    def unique_dav_slug
+      base = name.to_s.parameterize.first(56).delete_suffix("-").presence || "folder"
+      taken = self.class.where(tenant_id: tenant_id).where.not(id: id).where("dav_slug = ? OR dav_slug LIKE ?", base, "#{base}-%")
+                  .pluck(:dav_slug).to_set
+      candidate = base
+      n = 1
+      candidate = "#{base}-#{n += 1}" while taken.include?(candidate)
+      candidate
+    end
+
+    # The slug is part of the address people save in Finder or a mapped drive, so it is
+    # made once, from the name, and kept when the folder is renamed.
+    def assign_dav_slug
+      self.dav_slug = unique_dav_slug
+    end
+
+    def dav_slug_unchanged
+      errors.add(:dav_slug, "can't be changed") if dav_slug_changed? && dav_slug_was.present?
+    end
+
+    def normalize_drop_group_ids
+      self.drop_group_ids = Array(drop_group_ids).map { |gid| Integer(gid, exception: false) }.compact.uniq
+    end
+
+    # Checked only when the drop settings change: a group deleted later leaves its id here
+    # (drop_allowed? ignores it), and that mustn't make the scanner's own saves fail.
+    def drop_groups_valid
+      ids = Array(drop_group_ids)
+      if drop_access == "groups" && network_drops? && ids.empty?
+        errors.add(:drop_group_ids, "must include at least one group")
+      end
+      return if ids.empty?
+
+      found = Dam::Group.where(tenant_id: tenant_id, id: ids).count
+      errors.add(:drop_group_ids, "must be groups in this organization") if found != ids.size
+    end
+
+    def network_drops_available
+      if Dam.config.drop_root.blank?
+        errors.add(:base, "Network drops aren't set up on this server.")
+      elsif (reason = Dam.config.network_drops_unavailable_reason.call(tenant)).present?
+        errors.add(:base, reason)
+      end
+    end
 
     def normalize_path
       self.path = File.expand_path(path) if path.present?

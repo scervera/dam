@@ -158,6 +158,24 @@ module Dam
     # read-only NAS archive); files already imported are recognized by their path.
     attr_accessor :watched_folder_keep_originals
 
+    # Seconds a file in a watched folder must go unmodified before it is imported, so that a
+    # file still being copied in (over SMB, WebDAV, ...) is left for a later scan. Default 10.
+    attr_accessor :watched_file_settle_seconds
+
+    # Network drops: people upload into a watched folder over the network (the host serves
+    # WebDAV, for example). Each upload goes to <drop_root>/<folder id>/<user id>/, which
+    # the scanner reads as well as the folder's own path, crediting each file to that user
+    # and always deleting it after import. nil (the default) turns network drops off.
+    attr_accessor :drop_root
+
+    # ->(tenant) { nil or "reason" }: why network drops can't be turned on (for example, the
+    # site isn't served over HTTPS). The reason is shown as the validation error.
+    attr_accessor :network_drops_unavailable_reason
+
+    # ->(watched_folder) { "https://..." or nil }: the address people connect to, included as
+    # dav_url in the watched folder JSON when the folder has network drops on.
+    attr_accessor :dav_url_for
+
     # AI auto-tagging provider. nil (the default) builds one from ENV (DAM_AI_PROVIDER,
     # DAM_AI_MODEL, DAM_AI_API_KEY, DAM_AI_BASE_URL; see Dam::Ai::Providers.from_env).
     # Otherwise :openai, :openai_compatible or :anthropic (configured from ENV), or any
@@ -206,6 +224,10 @@ module Dam
       @queue_names = DEFAULT_QUEUE_NAMES.dup
       @watched_folder_scheduler = :self_enqueue
       @watched_folder_keep_originals = false
+      @watched_file_settle_seconds = 10
+      @drop_root = nil
+      @network_drops_unavailable_reason = ->(_tenant) { nil }
+      @dav_url_for = ->(_watched_folder) { nil }
       @ai_provider = nil
     end
 

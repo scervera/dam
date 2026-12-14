@@ -191,9 +191,13 @@ class CreateDamTables < ActiveRecord::Migration[8.1]
       t.boolean "active", default: true
       t.text "auto_tags"
       t.datetime "created_at", null: false
+      t.string "dav_slug"
+      t.string "drop_access", default: "writers", null: false
+      t.json "drop_group_ids", default: [], null: false
       t.datetime "last_scanned_at"
       t.bigint "max_file_size_bytes", default: 10737418240
       t.string "name", null: false
+      t.boolean "network_drops", default: false, null: false
       t.datetime "next_scan_at"
       t.string "path", null: false
       t.string "scan_frequency_unit", null: false
@@ -205,6 +209,7 @@ class CreateDamTables < ActiveRecord::Migration[8.1]
       t.datetime "updated_at", null: false
       t.index [ "active" ], name: "index_dam_watched_folders_on_active"
       t.index [ "next_scan_at" ], name: "index_dam_watched_folders_on_next_scan_at"
+      t.index [ "tenant_id", "dav_slug" ], name: "index_dam_watched_folders_on_tenant_id_and_dav_slug", unique: true
       t.index [ "tenant_id", "path" ], name: "index_dam_watched_folders_on_tenant_id_and_path", unique: true
       t.index [ "tenant_id" ], name: "index_dam_watched_folders_on_tenant_id"
     end
