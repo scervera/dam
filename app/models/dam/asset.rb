@@ -680,9 +680,8 @@ module Dam
       data[:date_digitized] = exif.create_date.to_s if exif.create_date.present?
 
       if exif.gps_latitude.present? && exif.gps_longitude.present?
-        data[:gps_latitude] = exif.gps_latitude.to_f
-        data[:gps_longitude] = exif.gps_longitude.to_f
-        data[:gps_altitude] = exif.gps_altitude.to_f if exif.gps_altitude.present?
+        # Text here ("80 deg 12' 40.01\" W"), so read again as numbers.
+        data.merge!(GpsReader.read(exif.filename))
       end
 
       data[:software] = exif.software if exif.software.present?

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **GPS positions of HEIC photos** (`exif_data`). They were stored as whole degrees without the south/west sign, so a photo from Florida (26.056197, -80.211114) was stored as 26.0, 80.0. They are now signed decimal degrees, as for JPEGs. `gps_altitude` is negative below sea level and no longer rounded. A position that can't be read is left out.
+
+### Added
+- `rails dam:gps:repair` (`Dam::GpsRepair`) corrects HEIC photos that are already stored.
+
+### Upgrading
+Run `rails dam:gps:repair DRY_RUN=1` to see the changes, then `rails dam:gps:repair`. It reads each HEIC photo that has a position from storage, changes only the GPS keys, skips files it can't read and can be run again. Each repaired asset is announced with `asset_updated.dam`; run the task with the same gems loaded as your app, so that subscribers such as a change feed hear about it.
+
 ## 0.10.0
 
 ### Added
