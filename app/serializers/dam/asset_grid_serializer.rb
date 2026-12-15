@@ -10,6 +10,9 @@ module Dam
     attributes :id, :name, :file_size, :created_at, :updated_at, :deleted_at,
                :purge_after, :user_id, :exif_data, :image_width, :image_height
 
+    # The asset this one is a version of (nil for an original), so clients can stack versions.
+    attribute :parent_asset_id
+
     # Of the original file. The checksum is the base64 MD5 Active Storage keeps (nil if unknown).
     attribute(:checksum) { |asset| asset.file.blob&.checksum }
     attribute(:byte_size) { |asset| asset.file.blob&.byte_size }

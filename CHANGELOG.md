@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+- `Dam::AssetGridSerializer` (asset lists, search, the recycle bin, and hosts' feeds built on it) includes `parent_asset_id`: the id of the asset this one is a version of (an integer), or `null` for an original. Clients can use it to stack versions.
+
+### Changed
+- **Destroying an asset now updates its versions through Active Record**, so each version's `updated_at` moves and `asset_updated.dam` is announced for it. Before, `dependent: :nullify` cleared their `parent_asset_id` without callbacks, and change feeds never heard about it.
+
 ## 0.9.0
 
 ### Added

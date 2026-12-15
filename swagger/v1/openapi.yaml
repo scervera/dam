@@ -3028,6 +3028,9 @@ components:
               - width
               - height
               nullable: true
+            parent_asset_id:
+              type: integer
+              nullable: true
           required:
           - name
           - file_size
@@ -3051,6 +3054,7 @@ components:
           - purge_after
           - user_id
           - image_dimensions
+          - parent_asset_id
         relationships:
           type: object
           properties:

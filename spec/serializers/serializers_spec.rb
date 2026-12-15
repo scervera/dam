@@ -16,6 +16,15 @@ RSpec.describe "DAM serializers" do
     expect(Dam::AssetSerializer.flat(asset, params: { associations: false })).not_to include(:user, :tenant, :tags)
   end
 
+  it "gives grid assets the id of the asset they are a version of" do
+    original = create_asset(user)
+    version = create_asset(user, name: "photo-edit.png")
+    version.update!(parent_asset: original)
+
+    expect(Dam::AssetGridSerializer.flat(original)).to include(parent_asset_id: nil)
+    expect(Dam::AssetGridSerializer.flat(version)).to include(parent_asset_id: original.id)
+  end
+
   it "serializes collections of records" do
     tags = [ Dam::Tag.create!(name: "a1", tenant: user.tenant), Dam::Tag.create!(name: "b2", tenant: user.tenant) ]
 

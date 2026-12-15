@@ -25,11 +25,13 @@ module Dam
     ALPHA_CAPABLE_CONTENT_TYPES = %w[image/png image/gif image/webp image/tiff image/heic image/heif image/avif image/svg+xml].freeze
     scope :deleted, -> { where.not(deleted_at: nil) }
     scope :purge_due, -> { where.not(purge_after: nil).where("purge_after <= ?", Time.current) }
+    # Not dependent: :nullify, which updates the rows without callbacks: release_derived_assets
+    # saves each one, so its updated_at moves and the change is announced.
     has_many :derived_assets,
       class_name: "Dam::Asset",
       foreign_key: :parent_asset_id,
-      inverse_of: :parent_asset,
-      dependent: :nullify
+      inverse_of: :parent_asset
+    before_destroy :release_derived_assets
     belongs_to :watched_folder, required: false, class_name: "Dam::WatchedFolder"
     belongs_to :import_scan, required: false, class_name: "Dam::FolderScan", foreign_key: "import_scan_id"
     has_many :asset_tags, class_name: "Dam::AssetTag", dependent: :destroy
@@ -256,6 +258,11 @@ module Dam
 
     def announce_deleted
       Dam.announce("asset_deleted", asset: self)
+    end
+
+    # Versions of a destroyed asset become originals.
+    def release_derived_assets
+      derived_assets.find_each { |asset| asset.update_attribute(:parent_asset_id, nil) }
     end
 
     # Publishes "asset_destroying.dam" before the row is deleted. Errors abort the destroy.
