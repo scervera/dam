@@ -23,6 +23,21 @@ RSpec.describe Dam::Asset do
     expect(Dam::Asset.exists?(asset.id)).to be(false)
   end
 
+  it "turns the versions of a destroyed asset into originals, announcing each one" do
+    original = create_asset(user)
+    version = create_asset(user, name: "photo-edit.png")
+    version.update!(parent_asset: original)
+    version.update_column(:updated_at, 1.day.ago)
+    updated = []
+    callback = ->(event) { updated << event.payload[:asset].id }
+
+    ActiveSupport::Notifications.subscribed(callback, "asset_updated.dam") { original.destroy! }
+
+    expect(version.reload.parent_asset_id).to be_nil
+    expect(version.updated_at).to be > 1.minute.ago
+    expect(updated).to eq([ version.id ])
+  end
+
   it "soft deletes using the configured retention" do
     asset = create_asset(user)
     allow(Dam.config).to receive(:asset_retention_days).and_return(-> { 7 })

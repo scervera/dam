@@ -41,7 +41,7 @@ module OpenapiSchemas
 
   def grid_attributes
     shared_asset_attributes.merge(deleted_at: nullable(TIME), purge_after: nullable(TIME), user_id: INTEGER,
-                                  image_dimensions: dimensions)
+                                  image_dimensions: dimensions, parent_asset_id: nullable(INTEGER))
   end
 
   def full_attributes
