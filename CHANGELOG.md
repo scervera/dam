@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 ### Fixed
 - **GPS positions of HEIC photos** (`exif_data`). They were stored as whole degrees without the south/west sign, so a photo from Florida (26.056197, -80.211114) was stored as 26.0, 80.0. They are now signed decimal degrees, as for JPEGs. `gps_altitude` is negative below sea level and no longer rounded. A position that can't be read is left out.
