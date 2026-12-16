@@ -3,7 +3,7 @@ require "rake"
 
 # gps.heic is a generated black square with made-up EXIF data:
 # 33.512345 S, 70.254321 W, 12.345 m below sea level.
-RSpec.describe "GPS positions" do
+RSpec.describe "HEIC metadata" do
   let(:user) { create_user(create_tenant) }
   let(:fixture) { File.expand_path("../fixtures/files/gps.heic", __dir__) }
   let(:dir) { Dir.mktmpdir }
@@ -37,9 +37,11 @@ RSpec.describe "GPS positions" do
     asset.reload
   end
 
+  def offsets = [ "-OffsetTimeOriginal=+01:00", "-OffsetTimeDigitized=+05:45" ]
+  def dates(asset) = asset.exif_data.values_at("date_taken", "date_digitized")
   def gps(asset) = asset.exif_data.to_h.slice("gps_latitude", "gps_longitude", "gps_altitude")
 
-  describe "of an uploaded HEIC photo" do
+  describe "the position of an uploaded photo" do
     it "is read from a real file as signed decimals" do
       position = gps(upload(fixture))
 
@@ -76,6 +78,32 @@ RSpec.describe "GPS positions" do
     end
   end
 
+  describe "the dates of an uploaded photo" do
+    it "keep the photo's own time zone, as for a JPEG" do
+      path = heic(*offsets, "-SubSecTimeOriginal=123")
+
+      expect(dates(upload(path))).to eq([ "2026-01-02 03:04:05 +0100", "2026-01-02 03:04:05 +0545" ])
+      expect(upload(jpeg_with_tags_of(path), "image/jpeg").exif_data["date_digitized"]).to eq("2026-01-02 03:04:05 +0545")
+    end
+
+    it "are right for an hour that the server's zone skips (daylight saving)" do
+      zone = ENV["TZ"]
+      ENV["TZ"] = "America/New_York"
+      path = heic(*offsets, "-DateTimeOriginal=2026:03:08 02:30:00")
+
+      expect(dates(upload(path)).first).to eq("2026-03-08 02:30:00 +0100")
+    ensure
+      ENV["TZ"] = zone
+    end
+
+    it "use the server's zone when the photo has none, or an invalid one" do
+      server = Time.local(2026, 1, 2, 3, 4, 5).to_s
+
+      expect(dates(upload(fixture))).to eq([ server, server ])
+      expect(dates(upload(heic("-OffsetTimeOriginal#=   :  ", "-OffsetTimeDigitized#=nonsense")))).to eq([ server, server ])
+    end
+  end
+
   describe Dam::GpsReader do
     def from(latitude, longitude, altitude = nil)
       described_class.from_tags(Struct.new(:gps_latitude, :gps_longitude, :gps_altitude).new(latitude, longitude, altitude))
@@ -98,7 +126,7 @@ RSpec.describe "GPS positions" do
     end
   end
 
-  describe Dam::GpsRepair do
+  describe Dam::HeicRepair do
     let(:log) { StringIO.new }
 
     # What 0.10.0 stored.
@@ -125,7 +153,7 @@ RSpec.describe "GPS positions" do
       expect(asset.reload.exif_data).to eq(right)
       expect(asset.updated_at).to be > 1.minute.ago
 
-      expect(announced { expect(repair).to eq(repaired: 0, removed: 0, unchanged: 1, failed: 0) }).to be_empty
+      expect(announced { expect(repair).to eq(repaired: 0, unchanged: 1, failed: 0) }).to be_empty
     end
 
     it "saves nothing in a dry run" do
@@ -133,13 +161,13 @@ RSpec.describe "GPS positions" do
 
       expect(announced { expect(repair(dry_run: true)).to include(repaired: 1) }).to be_empty
       expect(asset.reload.exif_data["gps_latitude"]).to eq(33.0)
-      expect(log.string).to include("Asset #{asset.id}: [33.0, 70.0, 12.3] -> [-33.5123")
+      expect(log.string).to include("Asset #{asset.id}: gps_latitude 33.0 -> -33.5123")
     end
 
     it "removes a wrong position when the original has no usable one" do
       asset = break_gps(upload(heic("-GPSLongitude=", "-GPSLongitudeRef=")))
 
-      expect(repair).to include(removed: 1)
+      expect(repair).to include(repaired: 1)
       expect(gps(asset.reload)).to be_empty
       expect(asset.exif_data["camera_make"]).to eq("TestMake")
     end
@@ -151,24 +179,37 @@ RSpec.describe "GPS positions" do
       File.binwrite(damaged.file.service.path_for(damaged.file.key), "damaged")
       good = break_gps(upload(fixture))
 
-      expect(repair).to eq(repaired: 1, removed: 0, unchanged: 0, failed: 2)
+      expect(repair).to eq(repaired: 1, unchanged: 0, failed: 2)
       expect([ missing, damaged ].map { |asset| asset.reload.exif_data["gps_latitude"] }).to eq([ 33.0, 33.0 ])
       expect(good.reload.exif_data["gps_latitude"]).to be < -33.5
       expect(log.string).to include("Asset #{missing.id}: skipped", "Asset #{damaged.id}: skipped")
     end
 
-    it "leaves JPEGs and HEIC photos without a position alone" do
+    it "corrects dates when the original has a time zone, and leaves them alone when not" do
+      zoned = upload(heic(*offsets))
+      unzoned = upload(fixture)
+      [ zoned, unzoned ].each do |asset|
+        dates = { "date_taken" => "2026-01-02 03:04:05 -0930", "date_digitized" => "2026-01-02 03:04:05 -0930" }
+        asset.update_columns(exif_data: asset.exif_data.merge(dates).to_json)
+      end
+
+      expect(repair).to eq(repaired: 1, unchanged: 1, failed: 0)
+      expect(dates(zoned.reload)).to eq([ "2026-01-02 03:04:05 +0100", "2026-01-02 03:04:05 +0545" ])
+      expect(dates(unzoned.reload)).to eq([ "2026-01-02 03:04:05 -0930" ] * 2)
+      expect(repair).to eq(repaired: 0, unchanged: 2, failed: 0)
+    end
+
+    it "leaves JPEGs and HEIC photos without a position or date alone" do
       jpeg = break_gps(upload(jpeg_with_tags_of(fixture), "image/jpeg"))
-      upload(heic("-gps:all="))
+      upload(heic("-gps:all=", "-time:all="))
 
       expect(described_class.candidates).to be_empty
-      expect(repair.values.sum).to eq(0)
       expect(jpeg.reload.exif_data["gps_latitude"]).to eq(33.0)
     end
 
     it "runs as a rake task" do
-      Rails.application.load_tasks unless Rake::Task.task_defined?("dam:gps:repair")
-      task = Rake::Task["dam:gps:repair"]
+      Rails.application.load_tasks unless Rake::Task.task_defined?("dam:heic:repair")
+      task = Rake::Task["dam:heic:repair"]
       asset = break_gps(upload(fixture))
 
       ENV["DRY_RUN"] = "1"

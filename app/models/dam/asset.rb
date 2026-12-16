@@ -678,6 +678,8 @@ module Dam
 
       data[:date_taken] = exif.date_time_original.to_s if exif.date_time_original.present?
       data[:date_digitized] = exif.create_date.to_s if exif.create_date.present?
+      # Those are in the server's time zone. Use the photo's own when it has one.
+      data.merge!(PhotoTimes.from_tags(exif))
 
       if exif.gps_latitude.present? && exif.gps_longitude.present?
         # Text here ("80 deg 12' 40.01\" W"), so read again as numbers.

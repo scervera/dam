@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.2
+
+### Fixed
+- **Dates of HEIC photos** (`date_taken` and `date_digitized` in `exif_data`) keep the photo's own time zone, as for JPEGs. Before, a photo taken at 10:26 +01:00 was stored as 10:26 in the server's zone. A photo that doesn't record its time zone still gets the server's.
+
+### Changed
+- `rails dam:heic:repair` (`Dam::HeicRepair`) replaces `rails dam:gps:repair` (`Dam::GpsRepair`) from 0.10.1. It corrects both the positions and the dates of HEIC photos that are already stored.
+
+### Upgrading
+Run `rails dam:heic:repair DRY_RUN=1` to see the changes, then `rails dam:heic:repair`. It reads each HEIC photo from storage, changes only its position and dates, skips files it can't read and can be run again, also after `dam:gps:repair`. Each repaired asset is announced with `asset_updated.dam`; run the task with the same gems loaded as your app, so that subscribers such as a change feed hear about it.
+
 ## 0.10.1
 
 ### Fixed
