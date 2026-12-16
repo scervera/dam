@@ -8,12 +8,12 @@ namespace :dam do
     end
   end
 
-  namespace :heic do
-    desc "Re-read the GPS position and dates of stored HEIC photos (DRY_RUN=1 only shows the changes)"
+  namespace :exif do
+    desc "Correct the positions and dates of stored HEIC and JPEG photos (DRY_RUN=1 only shows the changes)"
     task repair: :environment do
       dry_run = !ENV["DRY_RUN"].to_s.downcase.in?([ "", "0", "false", "no" ])
-      result = Dam::HeicRepair.new(dry_run: dry_run).call
-      puts "#{'Dry run, nothing saved. ' if dry_run}Checked #{result.checked} HEIC photo(s): #{result.repaired} repaired, " \
+      result = Dam::ExifRepair.new(dry_run: dry_run).call
+      puts "#{'Dry run, nothing saved. ' if dry_run}Checked #{result.checked} photo(s): #{result.repaired} repaired, " \
            "#{result.unchanged} already right, #{result.failed} skipped (see above)."
     end
   end

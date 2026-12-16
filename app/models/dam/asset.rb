@@ -632,8 +632,7 @@ module Dam
       data[:metering_mode] = exif.metering_mode if exif.metering_mode
       data[:exposure_mode] = exif.exposure_mode if exif.exposure_mode
 
-      data[:date_taken] = exif.date_time.to_s if exif.date_time
-      data[:date_digitized] = exif.date_time_digitized.to_s if exif.date_time_digitized
+      data.merge!(PhotoTimes.from_exifr(exif))
 
       if exif.gps && exif.gps.latitude && exif.gps.longitude
         data[:gps_latitude] = exif.gps.latitude
@@ -679,7 +678,7 @@ module Dam
       data[:date_taken] = exif.date_time_original.to_s if exif.date_time_original.present?
       data[:date_digitized] = exif.create_date.to_s if exif.create_date.present?
       # Those are in the server's time zone. Use the photo's own when it has one.
-      data.merge!(PhotoTimes.from_tags(exif))
+      data.merge!(PhotoTimes.from_exiftool(exif))
 
       if exif.gps_latitude.present? && exif.gps_longitude.present?
         # Text here ("80 deg 12' 40.01\" W"), so read again as numbers.

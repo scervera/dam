@@ -3,7 +3,7 @@ require "rake"
 
 # gps.heic is a generated black square with made-up EXIF data:
 # 33.512345 S, 70.254321 W, 12.345 m below sea level.
-RSpec.describe "HEIC metadata" do
+RSpec.describe "Photo metadata" do
   let(:user) { create_user(create_tenant) }
   let(:fixture) { File.expand_path("../fixtures/files/gps.heic", __dir__) }
   let(:dir) { Dir.mktmpdir }
@@ -18,12 +18,14 @@ RSpec.describe "HEIC metadata" do
     path
   end
 
-  def jpeg_with_tags_of(source)
+  def jpeg(*args)
     path = File.join(dir, "#{SecureRandom.hex(4)}.jpg")
     Vips::Image.black(16, 16, bands: 3).write_to_file(path)
-    exiftool(path, "-tagsFromFile", source, "-exif:all")
+    exiftool(path, *args) if args.any?
     path
   end
+
+  def jpeg_with_tags_of(source) = jpeg("-tagsFromFile", source, "-exif:all")
 
   def exiftool(path, *args)
     system("exiftool", "-q", "-overwrite_original", *args, path, exception: true)
@@ -104,6 +106,32 @@ RSpec.describe "HEIC metadata" do
     end
   end
 
+  describe "the date taken of an uploaded JPEG" do
+    def taken(*args) = upload(jpeg(*args), "image/jpeg").exif_data["date_taken"]
+    def server(*args) = Time.local(*args).to_s
+
+    modified = "-ModifyDate=2026:06:01 12:00:00"
+
+    it "is when it was taken, not when the file was changed" do
+      expect(taken("-DateTimeOriginal=2026:01:02 10:26:00", *offsets, modified)).to eq("2026-01-02 10:26:00 +0100")
+      expect(taken("-DateTimeOriginal=2026:01:02 10:26:00", modified)).to eq(server(2026, 1, 2, 10, 26))
+    end
+
+    it "falls back to the date digitized, then to the date changed" do
+      expect(taken("-CreateDate=2026:01:03 10:26:00", modified)).to eq(server(2026, 1, 3, 10, 26))
+      expect(taken(modified)).to eq(server(2026, 6, 1, 12))
+      expect(taken("-DateTimeOriginal#=    :  :     :  :  ", modified)).to eq(server(2026, 6, 1, 12))
+    end
+
+    it "survives an invalid time zone, with the other EXIF fields" do
+      path = jpeg("-Make=TestMake", "-DateTimeOriginal=2026:01:02 10:26:00", "-OffsetTimeOriginal#=   :  ")
+
+      expect(upload(path, "image/jpeg").exif_data).to include(
+        "camera_make" => "TestMake", "date_taken" => server(2026, 1, 2, 10, 26)
+      )
+    end
+  end
+
   describe Dam::GpsReader do
     def from(latitude, longitude, altitude = nil)
       described_class.from_tags(Struct.new(:gps_latitude, :gps_longitude, :gps_altitude).new(latitude, longitude, altitude))
@@ -126,7 +154,7 @@ RSpec.describe "HEIC metadata" do
     end
   end
 
-  describe Dam::HeicRepair do
+  describe Dam::ExifRepair do
     let(:log) { StringIO.new }
 
     # What 0.10.0 stored.
@@ -199,17 +227,43 @@ RSpec.describe "HEIC metadata" do
       expect(repair).to eq(repaired: 0, unchanged: 2, failed: 0)
     end
 
-    it "leaves JPEGs and HEIC photos without a position or date alone" do
-      jpeg = break_gps(upload(jpeg_with_tags_of(fixture), "image/jpeg"))
-      upload(heic("-gps:all=", "-time:all="))
+    it "corrects the date taken of an edited JPEG, and nothing else in it" do
+      asset = upload(jpeg("-DateTimeOriginal=2026:01:02 10:26:00", *offsets, "-ModifyDate=2026:06:01 12:00:00"), "image/jpeg")
+      right = asset.exif_data
+      wrong = { "date_taken" => "2026-06-01 12:00:00 -0400", "gps_latitude" => 1.5 }
+      asset.update_columns(exif_data: right.merge(wrong).to_json)
 
-      expect(described_class.candidates).to be_empty
-      expect(jpeg.reload.exif_data["gps_latitude"]).to eq(33.0)
+      expect(announced { expect(repair).to eq(repaired: 1, unchanged: 0, failed: 0) }).to eq([ asset.id ])
+      expect(asset.reload.exif_data).to eq(right.merge("gps_latitude" => 1.5))
+      expect(repair).to eq(repaired: 0, unchanged: 1, failed: 0)
+    end
+
+    it "keeps the stored zone of a JPEG whose time is right and whose original has no zone" do
+      asset = upload(jpeg("-DateTimeOriginal=2026:01:02 10:26:00"), "image/jpeg")
+      asset.update_columns(exif_data: asset.exif_data.merge("date_taken" => "2026-01-02 10:26:00 -0930").to_json)
+
+      expect(repair).to eq(repaired: 0, unchanged: 1, failed: 0)
+    end
+
+    it "adds the zone of a JPEG whose time is right" do
+      asset = upload(jpeg("-DateTimeOriginal=2026:01:02 10:26:00", *offsets), "image/jpeg")
+      asset.update_columns(exif_data: asset.exif_data.merge("date_taken" => "2026-01-02 10:26:00 -0930").to_json)
+
+      expect(repair).to include(repaired: 1)
+      expect(dates(asset.reload).first).to eq("2026-01-02 10:26:00 +0100")
+    end
+
+    it "leaves photos without EXIF dates or positions, and other files, alone" do
+      upload(jpeg, "image/jpeg")
+      upload(heic("-gps:all=", "-time:all="))
+      create_asset(user)
+
+      expect(repair).to eq(repaired: 0, unchanged: 2, failed: 0)
     end
 
     it "runs as a rake task" do
-      Rails.application.load_tasks unless Rake::Task.task_defined?("dam:heic:repair")
-      task = Rake::Task["dam:heic:repair"]
+      Rails.application.load_tasks unless Rake::Task.task_defined?("dam:exif:repair")
+      task = Rake::Task["dam:exif:repair"]
       asset = break_gps(upload(fixture))
 
       ENV["DRY_RUN"] = "1"
