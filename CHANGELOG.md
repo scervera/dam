@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.3
+
+### Fixed
+- **`date_taken` of JPEG photos** is when the photo was taken (EXIF `DateTimeOriginal`). Before, it was when the file was last changed (`DateTime`), so an edited photo showed the day it was edited. Without a `DateTimeOriginal`, it is the date digitized, and only then the date changed.
+- A JPEG with an invalid time zone in its EXIF data (some cameras write blanks) no longer loses all its EXIF data.
+
+### Changed
+- `rails dam:exif:repair` (`Dam::ExifRepair`) replaces `rails dam:heic:repair` (`Dam::HeicRepair`) from 0.10.2. It also corrects `date_taken` of JPEG photos that are already stored.
+
+### Upgrading
+Run `rails dam:exif:repair DRY_RUN=1` to see the changes, then `rails dam:exif:repair`. It reads every HEIC and JPEG photo that has EXIF data from storage, so allow time for a large library. It changes only positions and dates, skips files it can't read and can be run again, also after the earlier repairs. Each repaired asset is announced with `asset_updated.dam`; run the task with the same gems loaded as your app, so that subscribers such as a change feed hear about it.
+
 ## 0.10.2
 
 ### Fixed
