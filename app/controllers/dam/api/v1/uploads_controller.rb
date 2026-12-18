@@ -126,16 +126,18 @@ module Dam
         # The same checks as a whole-file upload, before any bytes are sent. Renders the reason
         # when the upload is refused.
         def refused?(attrs, drop_zone, to_bucket:)
+          probe = Dam::Asset.new(tenant: Dam.current_tenant, user: current_user)
           if drop_zone
-            # As POST /drop_zones/:id/upload: its owner and subscribers.
+            # As POST /drop_zones/:id/upload: its owner and subscribers, who may be viewers.
             unless drop_zone.can_be_accessed_by?(current_user)
               return render_code(:forbidden, "Only the drop zone's owner and subscribers can upload to it.", :forbidden)
             end
           else
-            probe = Dam::Asset.new(tenant: Dam.current_tenant, user: current_user)
             authorize probe, :create?
-            authorize probe, :tag? if Array(attrs[:tag_names]).any?(&:present?)
           end
+          # The drop zone's own tags are always added; tags of the sender's choosing need the
+          # right to tag, wherever the file goes.
+          authorize probe, :tag? if Array(attrs[:tag_names]).any?(&:present?)
 
           # A file that goes straight to the bucket takes no room here.
           unless to_bucket || room_for?(attrs[:byte_size].to_i)
@@ -145,8 +147,10 @@ module Dam
           false
         end
 
+        # Room for this file and for what the other unfinished uploads to this server still
+        # have to send, so that many uploads started at once can't fill the disk.
         def room_for?(byte_size)
-          needed = byte_size + Dam.config.upload_reserve_bytes.call.to_i
+          needed = byte_size + Dam.config.upload_reserve_bytes.call.to_i + Dam::AssetUpload.bytes_to_come
           # A file on this server's disk is in two places for a moment while it's put in storage.
           needed += byte_size if ActiveStorage::Blob.service.is_a?(ActiveStorage::Service::DiskService)
           free = Dam::AssetUpload.free_bytes

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.1
+
+### Fixed
+- **Tags on drop zone uploads.** Announcing an upload to a drop zone with `tag_names` now needs the right to tag, as it does elsewhere. Before, anyone who could send to a drop zone could create tags. The drop zone's own tags are still added.
+- **Room for every upload under way.** `POST /uploads` now counts the bytes that other unfinished uploads to the server have still to send, so several large uploads at once can no longer fill the disk between them.
+
+### Changed
+- Allows `image_processing` 2.x.
+
 ## 0.12.0
 
 ### Added
