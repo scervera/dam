@@ -131,6 +131,8 @@ Other settings:
 | `stream_token_user` | `find_tenant_user`, minus `disabled?` users | `->(user_id, tenant) { user or nil }`: whether a stream token's user may still stream |
 | `stream_allowed_origins` | `[]` | Origins that may read `/stream` with fetch/XHR (e.g. hls.js) or a `crossOrigin` media element: strings, or `->(origin) { bool }` |
 | `accept_session_token_in_query` | `false` | Migration aid: still accept a login token in `/stream?token=`, logging a deprecation warning |
+| `upload_root` | `storage/dam_uploads` | Where pieces of uploads in pieces are kept; see [Uploads in pieces](#uploads-in-pieces) |
+| `upload_reserve_bytes` | `-> { 1.gigabyte }` | Space that must stay free there: an upload that would go below it is refused (507) |
 | `face_collection_prefix` | `AWS_REKOGNITION_COLLECTION_ID` or `"dam-faces"` | Prefix of the per-tenant Rekognition collections |
 
 ## Events
@@ -249,6 +251,16 @@ Watched folders are scanned by `Dam::WatchedFolderSchedulerJob`. It runs in one 
   ```
 
 Scans skip files that may still be arriving (modified less than `watched_file_settle_seconds` ago) and never import system clutter: dot-files (`.DS_Store`, `._*`), `Thumbs.db`, `desktop.ini` and `~$*` files.
+
+### Uploads in pieces
+
+`POST /assets` takes a whole file in one request, which a proxy may refuse: Cloudflare's takes at most 100 MB per request on its Free and Pro plans. Uploads in pieces keep every request below 50 MB, and an interrupted upload goes on where it stopped:
+
+1. `POST /uploads` with `{ upload: { filename, byte_size, content_type, client_id, name, description, tag_names, image_width, image_height, collection_id, drop_zone_id } }` checks permission, the size limit and free space before any bytes are sent, and answers with the upload: `id`, `status`, `piece_size`, `received_bytes` and so on. Announcing the same `client_id` again returns the same upload, so a sender can resume after a reload.
+2. `PUT /uploads/:id/piece?offset=N`, with up to `piece_size` bytes of the file as the body (`application/octet-stream`). A 409 (`code: "wrong_offset"`) carries the `received_bytes` to go on from.
+3. `POST /uploads/:id/finish` answers 202; `Dam::AssetUploadJob` creates the asset in the background. Poll `GET /uploads/:id` until `status` is `done` (with `asset_id`) or `failed` (with `error`).
+
+`DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 
 ### Network drops
 

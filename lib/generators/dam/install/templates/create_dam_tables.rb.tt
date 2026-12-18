@@ -66,6 +66,33 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.index ["tenant_id"], name: "index_dam_asset_tags_on_tenant_id"
     end
 
+    # Files on their way into the library, sent in pieces (Dam::AssetUpload).
+    create_table "dam_asset_uploads" do |t|
+      t.bigint "asset_id"
+      t.bigint "byte_size", null: false
+      t.string "client_id"
+      t.bigint "collection_id"
+      t.string "content_type"
+      t.datetime "created_at", null: false
+      t.text "description"
+      t.string "destination", default: "server", null: false
+      t.bigint "drop_zone_id"
+      t.string "error"
+      t.string "filename", null: false
+      t.integer "image_height"
+      t.integer "image_width"
+      t.string "name"
+      t.string "status", default: "receiving", null: false
+      t.string "tag_names", default: [], null: false, array: true
+      t.bigint "tenant_id", null: false
+      t.datetime "updated_at", null: false
+      t.bigint "user_id", null: false
+      t.index ["asset_id"], name: "index_dam_asset_uploads_on_asset_id"
+      t.index ["status", "updated_at"], name: "index_dam_asset_uploads_on_status_and_updated_at"
+      t.index ["tenant_id"], name: "index_dam_asset_uploads_on_tenant_id"
+      t.index ["user_id", "client_id"], name: "index_dam_asset_uploads_on_user_id_and_client_id", unique: true
+    end
+
     create_table "dam_collections" do |t|
       t.datetime "created_at", null: false
       t.text "description"
@@ -283,6 +310,9 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
     add_foreign_key "dam_asset_tags", "dam_assets", column: "asset_id"
     add_foreign_key "dam_asset_tags", "dam_tags", column: "tag_id"
     add_foreign_key "dam_asset_tags", "<%= tenant_table %>", column: "tenant_id"
+    add_foreign_key "dam_asset_uploads", "dam_assets", column: "asset_id", on_delete: :nullify
+    add_foreign_key "dam_asset_uploads", "<%= tenant_table %>", column: "tenant_id", on_delete: :cascade
+    add_foreign_key "dam_asset_uploads", "<%= user_table %>", column: "user_id", on_delete: :cascade
     add_foreign_key "dam_assets", "dam_assets", column: "parent_asset_id", on_delete: :nullify
     add_foreign_key "dam_assets", "dam_folder_scans", column: "import_scan_id"
     add_foreign_key "dam_assets", "<%= tenant_table %>", column: "tenant_id"

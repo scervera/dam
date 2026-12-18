@@ -176,6 +176,15 @@ module Dam
     # dav_url in the watched folder JSON when the folder has network drops on.
     attr_accessor :dav_url_for
 
+    # Uploads in pieces (POST /uploads): the folder where pieces are kept until the file is
+    # complete. It must be shared by the web and job processes (Dam::AssetUploadJob reads it),
+    # also when finished files go to S3. nil (the default): storage/dam_uploads in the app.
+    attr_accessor :upload_root
+
+    # -> { Integer }: bytes that must stay free where pieces are kept. An upload that would go
+    # below it is refused with 507 before any bytes are sent. Default 1 GB.
+    attr_accessor :upload_reserve_bytes
+
     # AI auto-tagging provider. nil (the default) builds one from ENV (DAM_AI_PROVIDER,
     # DAM_AI_MODEL, DAM_AI_API_KEY, DAM_AI_BASE_URL; see Dam::Ai::Providers.from_env).
     # Otherwise :openai, :openai_compatible or :anthropic (configured from ENV), or any
@@ -229,6 +238,8 @@ module Dam
       @network_drops_unavailable_reason = ->(_tenant) { nil }
       @dav_url_for = ->(_watched_folder) { nil }
       @ai_provider = nil
+      @upload_root = nil
+      @upload_reserve_bytes = -> { 1.gigabyte }
     end
 
     def queue_names=(names)

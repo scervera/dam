@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+- **Uploads in pieces**, so no request is larger than 50 MB (Cloudflare's proxy refuses requests over 100 MB on its Free and Pro plans) and an interrupted upload goes on where it stopped: `POST /uploads`, `PUT /uploads/:id/piece?offset=N`, `POST /uploads/:id/finish`, `GET /uploads/:id` and `DELETE /uploads/:id`. They take the same details as `POST /assets`, and a `collection_id` or `drop_zone_id`. See "Uploads in pieces" in the README.
+  - `Dam::AssetUpload` (table `dam_asset_uploads`), `Dam::PieceFile`, `Dam::AssetUploadJob` and `Dam::AssetUploadHousekeepingJob`.
+  - `Dam.config.upload_root` and `upload_reserve_bytes`.
+- `Dam::FileContents`: whether a file's contents agree with its type.
+
+### Changed
+- **A new photo, video or audio file must be one by its contents.** Active Storage trusted the name when it couldn't recognise the contents, so random bytes named `photo.jpg` became an image. Such a file is now refused with "The file's contents don't match its type. It may be damaged." This applies to every new asset: `POST /assets`, drop zone uploads, watched folder imports and uploads in pieces. A file of the right kind under another type's name (a PNG named `.jpg`) is still accepted, and formats Marcel can't recognise by their contents (Fuji RAF, Panasonic RW2, raw AAC) still go by their name.
+
+### Upgrading
+Add a migration:
+
+```ruby
+class CreateDamAssetUploads < ActiveRecord::Migration[8.1]
+  def change
+    create_table :dam_asset_uploads do |t|
+      t.references :tenant, null: false, foreign_key: { on_delete: :cascade }
+      t.references :user, null: false, index: false, foreign_key: { on_delete: :cascade }
+      t.string :client_id
+      t.string :filename, null: false
+      t.bigint :byte_size, null: false
+      t.string :content_type
+      t.string :name
+      t.text :description
+      t.string :tag_names, array: true, null: false, default: []
+      t.integer :image_width
+      t.integer :image_height
+      t.bigint :collection_id
+      t.bigint :drop_zone_id
+      t.string :destination, null: false, default: "server"
+      t.string :status, null: false, default: "receiving"
+      t.string :error
+      t.references :asset, foreign_key: { to_table: :dam_assets, on_delete: :nullify }
+      t.timestamps
+      t.index %i[user_id client_id], unique: true
+      t.index %i[status updated_at]
+    end
+  end
+end
+```
+
+Change `tenants` and `users` in the foreign keys if your tables are named differently. Then schedule `Dam::AssetUploadHousekeepingJob` daily, set `upload_root` to storage your web and job processes share, and add `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy` to your user model.
+
 ## 0.10.3
 
 ### Fixed
