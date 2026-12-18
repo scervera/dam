@@ -5,8 +5,13 @@ module Dam
       # (Cloudflare's proxy refuses requests over 100 MB) and an interrupted upload goes on:
       #
       #   POST   uploads { upload: { filename, byte_size, ... } } -> 201, the upload (see AssetUpload#as_api_json)
-      #   PUT    uploads/:id/piece?offset=N   up to piece_size bytes as the body -> received_bytes
-      #   POST   uploads/:id/finish           -> 202; the asset is created in the background
+      #   destination "server":
+      #     PUT  uploads/:id/piece?offset=N   up to piece_size bytes as the body -> received_bytes
+      #   destination "bucket" (parts of piece_size go straight to the S3 bucket):
+      #     POST uploads/:id/part_url { part_number } -> { url, expires_at }; PUT the part there and
+      #          keep the ETag the bucket answers with
+      #   POST   uploads/:id/finish           -> 202 ({ parts: [{ part_number, etag }] } for the bucket);
+      #                                          the asset is created in the background
       #   GET    uploads/:id                  -> status: receiving, finishing, done (asset_id) or failed (error)
       #   DELETE uploads/:id                  cancels
       #
@@ -22,7 +27,8 @@ module Dam
           drop_zone = attrs[:drop_zone_id].presence && tenant_scope(Dam::DropZone).find(attrs[:drop_zone_id])
           collection = attrs[:collection_id].presence &&
                        tenant_scope(Dam::Collection.where(user: current_user)).find(attrs[:collection_id])
-          return if refused?(attrs, drop_zone)
+          bucket = Dam::Bucket.for_uploads
+          return if refused?(attrs, drop_zone, to_bucket: bucket.present?)
 
           current_user.with_lock do
             existing = attrs[:client_id].presence && uploads.find_by(client_id: attrs[:client_id])
@@ -33,12 +39,14 @@ module Dam
             upload = uploads.new(attrs.merge(drop_zone_id: drop_zone&.id, collection_id: collection&.id))
             next render_code(:invalid, upload.errors.full_messages.to_sentence, :unprocessable_content) unless upload.save
 
+            upload.start_in_bucket!(bucket) if bucket
             render_upload(upload, :created)
           end
         end
 
         def piece
           return render_upload(@upload) unless @upload.receiving?
+          return render_code(:wrong_destination, "This file goes straight to the bucket. Ask for a part_url.", :conflict) if @upload.bucket?
 
           offset = Integer(params.require(:offset).to_s, 10, exception: false)
           case offset && @upload.pieces.append(request.body, offset: offset)
@@ -53,7 +61,23 @@ module Dam
           end
         end
 
+        def part_url
+          return render_code(:wrong_destination, "This file goes to the server. Send pieces instead.", :conflict) unless @upload.bucket?
+          return render_upload(@upload, :conflict) unless @upload.receiving?
+
+          number = Integer(params.require(:part_number).to_s, 10, exception: false)
+          unless number&.between?(1, @upload.part_count)
+            return render_code(:invalid_part, "part_number must be from 1 to #{@upload.part_count}.", :unprocessable_content)
+          end
+
+          url = Dam::Bucket.new(ActiveStorage::Blob.service).part_url(@upload.storage_key, @upload.multipart_upload_id, number)
+          @upload.touch
+          render json: { part_number: number, url: url, expires_at: Dam::Bucket::LINK_LIFETIME.from_now.iso8601 }
+        end
+
         def finish
+          return finish_bucket if @upload.bucket?
+
           if @upload.receiving?
             unless @upload.pieces.complete?
               return render_code(:incomplete, "Some of the file hasn't arrived yet. Send the rest from received_bytes.",
@@ -75,6 +99,21 @@ module Dam
 
         private
 
+        # The sender says which parts it sent; the bucket checks them when the job joins them.
+        def finish_bucket
+          if @upload.receiving?
+            parts = Array(params[:parts]).map { |part| part.permit(:part_number, :etag).to_h }
+            numbers = parts.map { |part| part["part_number"].to_i }
+            unless numbers.sort == (1..@upload.part_count).to_a && parts.all? { |part| part["etag"].present? }
+              return render_code(:incomplete, "Send every part from 1 to #{@upload.part_count}, each with its ETag.", :conflict,
+                                 parts: @upload.received_parts || [])
+            end
+            @upload.update!(parts: parts.sort_by { |part| part["part_number"].to_i })
+            @upload.finish!
+          end
+          render_upload(@upload, @upload.done? || @upload.failed? ? :ok : :accepted)
+        end
+
         def uploads = Dam::AssetUpload.where(tenant: Dam.current_tenant, user: current_user)
 
         def load_upload = @upload = uploads.find(params[:id])
@@ -86,7 +125,7 @@ module Dam
 
         # The same checks as a whole-file upload, before any bytes are sent. Renders the reason
         # when the upload is refused.
-        def refused?(attrs, drop_zone)
+        def refused?(attrs, drop_zone, to_bucket:)
           if drop_zone
             # As POST /drop_zones/:id/upload: its owner and subscribers.
             unless drop_zone.can_be_accessed_by?(current_user)
@@ -98,7 +137,10 @@ module Dam
             authorize probe, :tag? if Array(attrs[:tag_names]).any?(&:present?)
           end
 
-          return render_code(:no_space, "The server doesn't have enough free space for this file.", :insufficient_storage) unless room_for?(attrs[:byte_size].to_i)
+          # A file that goes straight to the bucket takes no room here.
+          unless to_bucket || room_for?(attrs[:byte_size].to_i)
+            return render_code(:no_space, "The server doesn't have enough free space for this file.", :insufficient_storage)
+          end
 
           false
         end

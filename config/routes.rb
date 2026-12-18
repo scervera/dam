@@ -28,6 +28,7 @@ Dam::Engine.routes.draw do
     resources :uploads, only: [ :show, :create, :destroy ] do
       member do
         put :piece
+        post :part_url
         post :finish
       end
     end

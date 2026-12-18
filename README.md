@@ -132,6 +132,8 @@ Other settings:
 | `stream_allowed_origins` | `[]` | Origins that may read `/stream` with fetch/XHR (e.g. hls.js) or a `crossOrigin` media element: strings, or `->(origin) { bool }` |
 | `accept_session_token_in_query` | `false` | Migration aid: still accept a login token in `/stream?token=`, logging a deprecation warning |
 | `upload_root` | `storage/dam_uploads` | Where pieces of uploads in pieces are kept; see [Uploads in pieces](#uploads-in-pieces) |
+| `upload_to_bucket` | `-> { false }` | Uploads in pieces go straight to the S3 bucket; see [Uploads in pieces](#uploads-in-pieces) |
+| `upload_bucket_endpoint` | `nil` | The bucket's address as browsers reach it, when it differs from the app's |
 | `upload_reserve_bytes` | `-> { 1.gigabyte }` | Space that must stay free there: an upload that would go below it is refused (507) |
 | `face_collection_prefix` | `AWS_REKOGNITION_COLLECTION_ID` or `"dam-faces"` | Prefix of the per-tenant Rekognition collections |
 
@@ -259,6 +261,21 @@ Scans skip files that may still be arriving (modified less than `watched_file_se
 1. `POST /uploads` with `{ upload: { filename, byte_size, content_type, client_id, name, description, tag_names, image_width, image_height, collection_id, drop_zone_id } }` checks permission, the size limit and free space before any bytes are sent, and answers with the upload: `id`, `status`, `piece_size`, `received_bytes` and so on. Announcing the same `client_id` again returns the same upload, so a sender can resume after a reload.
 2. `PUT /uploads/:id/piece?offset=N`, with up to `piece_size` bytes of the file as the body (`application/octet-stream`). A 409 (`code: "wrong_offset"`) carries the `received_bytes` to go on from.
 3. `POST /uploads/:id/finish` answers 202; `Dam::AssetUploadJob` creates the asset in the background. Poll `GET /uploads/:id` until `status` is `done` (with `asset_id`) or `failed` (with `error`).
+
+#### Straight to the bucket
+
+With S3 storage and `upload_to_bucket` on, an upload's `destination` is `"bucket"`: the file goes from the sender straight into the bucket as a multipart upload, so the bytes never pass through your app or a proxy in front of it. Instead of step 2, for each part of `piece_size` bytes (16 MB, more for files over 160 GB; the last part is shorter):
+
+- `POST /uploads/:id/part_url` with `{ part_number }` (from 1) returns `{ url, expires_at }`. `PUT` the part's bytes to `url` within 15 minutes, and keep the `ETag` header the bucket answers with. Ask for a new link to try again.
+- Then `POST /uploads/:id/finish` with `{ parts: [{ part_number, etag }] }` for every part. The job joins them, checks the size and the contents, and the asset uses the object in place.
+
+Announcing the same `client_id` again lists the `parts` the bucket already has. Turn it on only when browsers can reach the bucket and its CORS rule allows `PUT` from your app's address and exposes `ETag`, for example:
+
+```json
+[{ "AllowedOrigins": ["https://dam.example.org"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600 }]
+```
+
+If the bucket can't start a multipart upload, the upload goes to the server as before.
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 

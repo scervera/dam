@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.11.0
+  version: 0.12.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -2411,6 +2411,40 @@ paths:
               type: string
               format: binary
         required: true
+  "/uploads/{id}/part_url":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Get a signed link for one part (bucket destination)
+      tags:
+      - Uploads
+      operationId: getUploadPartUrl
+      description: PUT the part's bytes to url before expires_at (15 minutes), and
+        keep the ETag header the bucket answers with. Ask again for each retry. 409
+        (code wrong_destination) for uploads that go to the server.
+      parameters: []
+      responses:
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                part_number:
+                  type: integer
+              required:
+              - part_number
+        required: true
   "/uploads/{id}/finish":
     parameters:
     - name: id
@@ -2424,7 +2458,9 @@ paths:
       - Uploads
       operationId: finishUpload
       description: 'The asset is created in the background: poll GET /uploads/{id}.
-        409 (code incomplete) while bytes are missing.'
+        For the bucket destination, send every part with its ETag. 409 (code incomplete)
+        while bytes or parts are missing.'
+      parameters: []
       responses:
         '202':
           description: Accepted
@@ -2438,6 +2474,25 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parts:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      part_number:
+                        type: integer
+                      etag:
+                        type: string
+                    required:
+                    - part_number
+                    - etag
+        required: true
   "/watched_folders":
     get:
       summary: List watched folders
@@ -3888,9 +3943,13 @@ components:
           type: string
           enum:
           - server
+          - bucket
+          description: 'server: PUT pieces to /uploads/{id}/piece. bucket: PUT parts
+            to links from /uploads/{id}/part_url'
         piece_size:
           type: integer
-          description: The most bytes one piece may carry
+          description: 'server: the most bytes one piece may carry. bucket: the size
+            of every part but the last'
         byte_size:
           type: integer
         received_bytes:
@@ -3904,6 +3963,22 @@ components:
           type: string
           nullable: true
           description: Why it failed
+        parts:
+          type: array
+          items:
+            type: object
+            properties:
+              part_number:
+                type: integer
+              etag:
+                type: string
+              size:
+                type: integer
+            required:
+            - part_number
+            - etag
+            - size
+          description: 'Bucket uploads still arriving: the parts the bucket has'
       required:
       - id
       - status

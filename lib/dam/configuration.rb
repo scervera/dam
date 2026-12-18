@@ -185,6 +185,17 @@ module Dam
     # below it is refused with 507 before any bytes are sent. Default 1 GB.
     attr_accessor :upload_reserve_bytes
 
+    # -> { true/false }: whether uploads go straight to the S3 bucket Active Storage uses, as
+    # multipart uploads the sender PUTs to signed links, instead of through this app. Only
+    # turn it on when browsers can reach the bucket and its CORS rule allows PUT from the app's
+    # address and exposes the ETag header. Ignored when storage isn't S3. Default: off.
+    attr_accessor :upload_to_bucket
+
+    # The bucket's address as browsers reach it, when it differs from the one this app uses
+    # (e.g. http://minio:9000 inside Docker, https://files.example.org outside). Part links
+    # are signed for it. nil (the default): the storage service's own endpoint.
+    attr_accessor :upload_bucket_endpoint
+
     # AI auto-tagging provider. nil (the default) builds one from ENV (DAM_AI_PROVIDER,
     # DAM_AI_MODEL, DAM_AI_API_KEY, DAM_AI_BASE_URL; see Dam::Ai::Providers.from_env).
     # Otherwise :openai, :openai_compatible or :anthropic (configured from ENV), or any
@@ -240,6 +251,8 @@ module Dam
       @ai_provider = nil
       @upload_root = nil
       @upload_reserve_bytes = -> { 1.gigabyte }
+      @upload_to_bucket = -> { false }
+      @upload_bucket_endpoint = nil
     end
 
     def queue_names=(names)

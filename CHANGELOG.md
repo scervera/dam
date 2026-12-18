@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+- **Uploads straight to the bucket.** With S3 storage and `Dam.config.upload_to_bucket` on, `POST /uploads` answers `destination: "bucket"`: the sender PUTs parts of `piece_size` (16 MB) to signed links from the new `POST /uploads/:id/part_url`, and finishes with `{ parts: [{ part_number, etag }] }`. The bytes never pass through the app, and the asset uses the object in place after the job checks its size and contents and computes its checksum. Announcing the same `client_id` again lists the `parts` already in the bucket. Cancelled and abandoned uploads abort their multipart upload. See "Straight to the bucket" in the README.
+  - `Dam.config.upload_to_bucket` (default off) and `upload_bucket_endpoint`.
+  - `Dam::Bucket`.
+
+### Upgrading
+Add a migration:
+
+```ruby
+class AddBucketToDamAssetUploads < ActiveRecord::Migration[8.1]
+  def change
+    change_table :dam_asset_uploads, bulk: true do |t|
+      t.string :storage_key
+      t.string :multipart_upload_id
+      t.jsonb :parts
+    end
+  end
+end
+```
+
+Turn `upload_to_bucket` on only after the bucket's CORS rule allows `PUT` from your app's address and exposes `ETag`.
+
 ## 0.11.0
 
 ### Added
