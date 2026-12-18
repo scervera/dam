@@ -14,7 +14,7 @@ group :development, :test do
   # exercise every adapter.
   gem "anthropic", "~> 2.13"
   gem "ruby-openai", "~> 7.0"
-  gem "webmock", "~> 3.23"
+  gem "webmock", "~> 5.1"
 
   # Hosts that store files in S3 have it; the specs cover uploads straight to a bucket.
   gem "aws-sdk-s3", "~> 1.245", require: false
