@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.10.3
+  version: 0.11.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -2278,6 +2278,166 @@ paths:
               required:
               - file
         required: true
+  "/uploads":
+    post:
+      summary: Announce a file to upload in pieces
+      tags:
+      - Uploads
+      operationId: createUpload
+      description: Checks permission, the size limit and free space (507, code no_space)
+        before any bytes are sent. Errors are { error, code }.
+      parameters: []
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Upload"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: object
+                  properties:
+                    filename:
+                      type: string
+                    byte_size:
+                      type: integer
+                    content_type:
+                      type: string
+                      description: What the sender says it is; the contents decide
+                    client_id:
+                      type: string
+                      description: 'Chosen by the sender: announcing the same file
+                        again resumes it'
+                    name:
+                      type: string
+                    description:
+                      type: string
+                    tag_names:
+                      type: array
+                      items:
+                        type: string
+                    image_width:
+                      type: integer
+                    image_height:
+                      type: integer
+                    collection_id:
+                      type: integer
+                      description: One of the sender's collections
+                    drop_zone_id:
+                      type: integer
+                  required:
+                  - filename
+                  - byte_size
+              required:
+              - upload
+        required: true
+  "/uploads/{id}":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    get:
+      summary: Show an upload
+      tags:
+      - Uploads
+      operationId: getUpload
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Upload"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+    delete:
+      summary: Cancel an upload
+      tags:
+      - Uploads
+      operationId: deleteUpload
+      responses:
+        '204':
+          description: No Content
+  "/uploads/{id}/piece":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    put:
+      summary: Send the next piece
+      tags:
+      - Uploads
+      operationId: sendUploadPiece
+      description: The body is up to piece_size bytes of the file, starting at offset.
+        409 (code wrong_offset, with received_bytes) when offset isn't where the file
+        has got to; 413 (code too_large).
+      parameters:
+      - name: offset
+        in: query
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Upload"
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+        required: true
+  "/uploads/{id}/finish":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Finish an upload
+      tags:
+      - Uploads
+      operationId: finishUpload
+      description: 'The asset is created in the background: poll GET /uploads/{id}.
+        409 (code incomplete) while bytes are missing.'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Upload"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/watched_folders":
     get:
       summary: List watched folders
@@ -3712,6 +3872,47 @@ components:
       - created_at
       - updated_at
       - recent_files
+    Upload:
+      type: object
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - receiving
+          - finishing
+          - done
+          - failed
+        destination:
+          type: string
+          enum:
+          - server
+        piece_size:
+          type: integer
+          description: The most bytes one piece may carry
+        byte_size:
+          type: integer
+        received_bytes:
+          type: integer
+          description: Where the next piece starts
+        asset_id:
+          type: integer
+          nullable: true
+          description: The new asset, once done
+        error:
+          type: string
+          nullable: true
+          description: Why it failed
+      required:
+      - id
+      - status
+      - destination
+      - piece_size
+      - byte_size
+      - received_bytes
+      - asset_id
+      - error
     DropZoneFile:
       type: object
       properties:

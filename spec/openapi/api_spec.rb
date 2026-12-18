@@ -455,6 +455,73 @@ RSpec.describe "DAM API" do
     end
   end
 
+  # --- Uploads in pieces
+  upload_fields = object({ upload: object(
+    { filename: string, byte_size: integer, content_type: text[string, "What the sender says it is; the contents decide"],
+      client_id: text[string, "Chosen by the sender: announcing the same file again resumes it"],
+      name: string, description: string, tag_names: list(string), image_width: integer, image_height: integer,
+      collection_id: text[integer, "One of the sender's collections"], drop_zone_id: integer }, optional: []
+  ).merge(required: %w[filename byte_size]) })
+  let(:an_upload) { Dam::AssetUpload.create!(tenant: tenant, user: user, filename: "up.png", byte_size: DamSpecHelpers::PNG.bytesize) }
+  around do |example|
+    Dir.mktmpdir do |dir|
+      Dam.config.upload_root = dir
+      example.run
+    ensure
+      Dam.config.upload_root = nil
+    end
+  end
+
+  path "/uploads" do
+    endpoint :post, "Announce a file to upload in pieces", id: "createUpload", tag: "Uploads", status: 201,
+             returns: ref(:Upload), takes: upload_fields,
+             about: "Checks permission, the size limit and free space (507, code no_space) before any bytes are sent. " \
+                    "Errors are { error, code }." do
+      let(:body) { { upload: { filename: "up.png", byte_size: 68 } } }
+    end
+  end
+
+  path "/uploads/{id}" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_upload.id }
+    endpoint :get, "Show an upload", id: "getUpload", tag: "Uploads", returns: ref(:Upload)
+    delete "Cancel an upload" do
+      tags "Uploads"
+      operationId "deleteUpload"
+      response "204", "No Content" do
+        run_test!
+      end
+    end
+  end
+
+  path "/uploads/{id}/piece" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_upload.id }
+    put "Send the next piece" do
+      tags "Uploads"
+      operationId "sendUploadPiece"
+      description "The body is up to piece_size bytes of the file, starting at offset. 409 (code wrong_offset, " \
+                  "with received_bytes) when offset isn't where the file has got to; 413 (code too_large)."
+      consumes "application/octet-stream"
+      produces "application/json"
+      parameter name: :offset, in: :query, required: true, schema: integer
+      parameter name: :piece, in: :body, required: true, schema: { type: :string, format: :binary }
+      let(:offset) { 0 }
+      let(:piece) { DamSpecHelpers::PNG }
+      response "200", "OK" do
+        schema ref(:Upload)
+        run_test!
+      end
+    end
+  end
+
+  path "/uploads/{id}/finish" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_upload.tap { _1.pieces.append(StringIO.new(DamSpecHelpers::PNG), offset: 0) }.id }
+    endpoint :post, "Finish an upload", id: "finishUpload", tag: "Uploads", status: 202, returns: ref(:Upload),
+             about: "The asset is created in the background: poll GET /uploads/{id}. 409 (code incomplete) while bytes are missing."
+  end
+
   # --- Watched folders
   watched_folder_fields = object({ watched_folder: object(
     { name: string, path: string, scan_frequency_value: integer, scan_frequency_unit: string.merge(enum: %w[minutes hours days]),

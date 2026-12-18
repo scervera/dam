@@ -24,6 +24,14 @@ Dam::Engine.routes.draw do
       end
     end
 
+    # Uploads in pieces, below the size a proxy such as Cloudflare lets one request carry.
+    resources :uploads, only: [ :show, :create, :destroy ] do
+      member do
+        put :piece
+        post :finish
+      end
+    end
+
     resources :face_detections, only: [] do
       member do
         put :identify

@@ -53,6 +53,7 @@ module Dam
     validates :file, presence: true
     validate :acceptable_file_type
     validate :file_size_validation
+    validate :file_contents_match_type, on: :create
 
     after_create :apply_pending_tag_names
 
@@ -92,6 +93,17 @@ module Dam
         max_size_gb = (max_size / 1.gigabyte.to_f).round(2)
         errors.add(:file, "size must be less than #{max_size_gb}GB")
       end
+    end
+
+    # A new file's contents must agree with its type (see Dam::FileContents). Files that are
+    # already stored (a blob) aren't read again.
+    def file_contents_match_type
+      return unless file.attached?
+
+      io = Dam::FileContents.io_for(attachment_changes["file"]&.attachable)
+      return unless io.respond_to?(:rewind)
+
+      errors.add(:base, Dam::FileContents::MESSAGE) if Dam::FileContents.mismatch?(io, file.content_type)
     end
 
     # Get maximum file size limit (configurable via ENV, default 2.5GB)
