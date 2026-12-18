@@ -133,6 +133,20 @@ RSpec.describe "Uploads in pieces" do
     expect(json["code"]).to eq("no_space")
   end
 
+  # The test service is on disk, so each file needs room twice while it's put in storage.
+  it "counts what other unfinished uploads still have to send" do
+    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + (3 * jpeg.bytesize) - 1)
+    announce(byte_size: jpeg.bytesize, client_id: "a")
+    expect(response).to have_http_status(:created)
+
+    announce(byte_size: jpeg.bytesize, client_id: "b")
+    expect(response).to have_http_status(:insufficient_storage)
+
+    send_piece(Dam::AssetUpload.find_by(client_id: "a").id, jpeg)
+    announce(byte_size: jpeg.bytesize, client_id: "b")
+    expect(response).to have_http_status(:created)
+  end
+
   it "lets only those who can add assets upload, and keeps uploads to their sender" do
     viewer = create_user(tenant, role: "viewer")
     announce(auth(viewer))
@@ -166,6 +180,11 @@ RSpec.describe "Uploads in pieces" do
     asset = Dam::Asset.find(Dam::AssetUpload.find(id).asset_id)
     expect(drop_zone.drop_zone_files.sole).to have_attributes(asset: asset, uploaded_by: viewer)
     expect(asset.reload.tag_names).to include("Press kit")
+
+    # A subscriber who may not tag gets the drop zone's tags, not tags of their own.
+    announce(auth(viewer), drop_zone_id: drop_zone.id, tag_names: [ "Mine" ])
+    expect(response).to have_http_status(:forbidden)
+    expect(Dam::Tag.where(name: "Mine")).to be_empty
 
     drop_zone.update!(accepted_file_types: [ "video" ])
     announce(auth(owner), drop_zone_id: drop_zone.id)

@@ -56,6 +56,12 @@ module Dam
       nil
     end
 
+    # Bytes that unfinished uploads to this server (in every tenant: they share the disk)
+    # have yet to send. Abandoned ones count until the housekeeping job removes them.
+    def self.bytes_to_come
+      where(status: "receiving", destination: "server").sum { |upload| upload.byte_size - upload.pieces.received_bytes }
+    end
+
     def pieces = Dam::PieceFile.new(self.class.root.join("#{id}.part"), byte_size: byte_size, max_piece: MAX_PIECE)
 
     def bucket? = destination == "bucket"
