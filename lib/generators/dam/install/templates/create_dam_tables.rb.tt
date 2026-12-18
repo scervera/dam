@@ -81,8 +81,11 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.string "filename", null: false
       t.integer "image_height"
       t.integer "image_width"
+      t.string "multipart_upload_id"
       t.string "name"
+      t.jsonb "parts"
       t.string "status", default: "receiving", null: false
+      t.string "storage_key"
       t.string "tag_names", default: [], null: false, array: true
       t.bigint "tenant_id", null: false
       t.datetime "updated_at", null: false

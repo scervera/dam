@@ -515,11 +515,34 @@ RSpec.describe "DAM API" do
     end
   end
 
+  path "/uploads/{id}/part_url" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_upload.id }
+    post "Get a signed link for one part (bucket destination)" do
+      tags "Uploads"
+      operationId "getUploadPartUrl"
+      description "PUT the part's bytes to url before expires_at (15 minutes), and keep the ETag header the bucket answers " \
+                  "with. Ask again for each retry. 409 (code wrong_destination) for uploads that go to the server."
+      consumes "application/json"
+      produces "application/json"
+      parameter name: :body, in: :body, required: true, schema: object({ part_number: integer })
+      let(:body) { { part_number: 1 } }
+      response "409", "Conflict" do
+        schema ref(:Error)
+        run_test!
+      end
+    end
+  end
+
   path "/uploads/{id}/finish" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_upload.tap { _1.pieces.append(StringIO.new(DamSpecHelpers::PNG), offset: 0) }.id }
     endpoint :post, "Finish an upload", id: "finishUpload", tag: "Uploads", status: 202, returns: ref(:Upload),
-             about: "The asset is created in the background: poll GET /uploads/{id}. 409 (code incomplete) while bytes are missing."
+             takes: object({ parts: list(object({ part_number: integer, etag: string })) }, optional: [ :parts ]),
+             about: "The asset is created in the background: poll GET /uploads/{id}. For the bucket destination, send every part " \
+                    "with its ETag. 409 (code incomplete) while bytes or parts are missing." do
+      let(:body) { {} }
+    end
   end
 
   # --- Watched folders
