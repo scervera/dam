@@ -17,5 +17,5 @@ group :development, :test do
   gem "webmock", "~> 3.23"
 
   # Hosts that store files in S3 have it; the specs cover uploads straight to a bucket.
-  gem "aws-sdk-s3", "~> 1.245", require: false
+  gem "aws-sdk-s3", "~> 1.249", require: false
 end
