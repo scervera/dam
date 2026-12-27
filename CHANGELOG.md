@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.2
+
+### Fixed
+- **Uploads with S3 storage.** `POST /uploads` answered 500 (`NameError: uninitialized constant ActiveStorage::Service::DiskService`) whenever storage was S3 and the file went to the server rather than straight to the bucket: the free-space check from 0.12.1 named `DiskService`, which Active Storage loads only when storage.yml uses it. Streaming links made the same check. Both now use `Dam::AssetUrls.disk?`.
+
 ## 0.12.1
 
 ### Fixed

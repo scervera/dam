@@ -147,6 +147,16 @@ RSpec.describe "Uploads in pieces" do
     expect(response).to have_http_status(:created)
   end
 
+  # With S3 storage Active Storage never loads DiskService: naming it raised NameError (a 500).
+  it "starts an upload to this server when storage isn't on disk, counting the file once" do
+    hide_const("ActiveStorage::Service::DiskService")
+    allow(ActiveStorage::Blob).to receive(:service).and_return(Object.new)
+    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + jpeg.bytesize)
+    announce
+    expect(response).to have_http_status(:created)
+    expect(json["destination"]).to eq("server")
+  end
+
   it "lets only those who can add assets upload, and keeps uploads to their sender" do
     viewer = create_user(tenant, role: "viewer")
     announce(auth(viewer))
