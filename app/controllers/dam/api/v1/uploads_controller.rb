@@ -152,7 +152,7 @@ module Dam
         def room_for?(byte_size)
           needed = byte_size + Dam.config.upload_reserve_bytes.call.to_i + Dam::AssetUpload.bytes_to_come
           # A file on this server's disk is in two places for a moment while it's put in storage.
-          needed += byte_size if ActiveStorage::Blob.service.is_a?(ActiveStorage::Service::DiskService)
+          needed += byte_size if Dam::AssetUrls.disk?(ActiveStorage::Blob.service)
           free = Dam::AssetUpload.free_bytes
           free.nil? || free >= needed
         end

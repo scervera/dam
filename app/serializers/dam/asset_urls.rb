@@ -57,7 +57,13 @@ module Dam
     def presignable?(blob)
       service = blob.service
       service = service.primary if service.respond_to?(:primary) # MirrorService
-      !service.is_a?(ActiveStorage::Service::DiskService)
+      !AssetUrls.disk?(service)
+    end
+
+    # Files on this server's disk. Active Storage loads only the service classes storage.yml
+    # names, so with S3 storage DiskService isn't defined and naming it would raise.
+    def disk?(service)
+      defined?(ActiveStorage::Service::DiskService) ? service.is_a?(ActiveStorage::Service::DiskService) : false
     end
 
     def presigned_url(asset, blob, fallible:)
