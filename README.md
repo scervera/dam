@@ -337,3 +337,17 @@ bundle exec rspec
 `spec/openapi` checks responses against the documented schemas. After changing the API or the version, run `bundle exec rake openapi` to regenerate `swagger/v1/openapi.yaml`.
 
 `spec/live` calls the real AI APIs and is skipped unless `DAM_LIVE_AI=1` (with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and/or `DAM_LIVE_OPENAI_COMPATIBLE_URL` set).
+
+### Testing with S3 storage
+
+Hosts with S3 storage (Cloudflare R2, AWS S3, Backblaze B2) take code paths that disk storage never reaches: 0.12.1 broke every upload on them while every spec passed. So the specs also run with files in a real bucket. With `STORAGE_PROVIDER=s3`, the dummy app uses an `s3` service (`spec/dummy/config/storage.yml`) and never loads Active Storage's disk service, just as on those hosts. CI runs them on [Garage](https://garagehq.deuxfleurs.fr/), and so can you (needs Docker):
+
+```bash
+bin/test-garage rspec              # the whole suite, files in Garage on 127.0.0.1:3911
+bin/test-garage rspec spec/requests/uploads_spec.rb
+bin/test-garage stop               # removes the container and its files
+```
+
+To run them against R2, set `STORAGE_PROVIDER=s3`, `S3_ENDPOINT`, `S3_REGION=auto`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Use a bucket only for tests: its name must contain `test`, because the run deletes the objects it wrote.
+
+When writing specs, go through `ActiveStorage::Blob.service` (`upload`, `download`, `delete`) rather than disk paths, so they run on both kinds of storage. Tag an example `:disk_storage` if only disk storage can do it, or `:s3_storage` if it needs a bucket; `spec/support/s3_storage.rb` skips each kind in the other run.

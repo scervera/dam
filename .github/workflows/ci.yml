@@ -60,3 +60,54 @@ jobs:
 
       - name: Run specs
         run: bundle exec rspec
+
+  # The same specs with files in an S3 bucket (Garage), as hosts with R2, AWS S3 or B2 run the
+  # gem: disk storage never reaches their code paths (0.12.1 broke every upload on them while
+  # every spec passed). See "Testing with S3 storage" in README.md.
+  test-s3:
+    name: test on S3 storage (Garage)
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      RAILS_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dam_dummy_test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libvips libimage-exiftool-perl ffmpeg
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 3.2.6
+          bundler-cache: true
+
+      - name: Start Garage with the test bucket
+        run: bin/test-garage start && bin/test-garage env | sed 's/^export //' >> "$GITHUB_ENV"
+
+      - name: Set up database
+        run: bin/rails db:create db:schema:load
+
+      - name: Run specs
+        run: bundle exec rspec
+
+      - name: Garage logs on failure
+        if: failure()
+        run: docker logs --tail 200 dam-test-garage

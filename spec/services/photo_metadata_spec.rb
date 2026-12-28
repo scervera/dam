@@ -204,7 +204,7 @@ RSpec.describe "Photo metadata" do
       missing = break_gps(upload(heic))
       missing.file.service.delete(missing.file.key)
       damaged = break_gps(upload(heic("-Artist=Someone")))
-      File.binwrite(damaged.file.service.path_for(damaged.file.key), "damaged")
+      damaged.file.service.upload(damaged.file.key, StringIO.new("damaged"))
       good = break_gps(upload(fixture))
 
       expect(repair).to eq(repaired: 1, unchanged: 0, failed: 2)
