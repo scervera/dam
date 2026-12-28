@@ -7,7 +7,7 @@ gemspec
 gem "rubocop-rails-omakase", require: false
 
 group :development, :test do
-  gem "rspec-rails", "~> 6.1"
+  gem "rspec-rails", "~> 8.1"
   gem "rswag-specs", "~> 2.17" # generates swagger/v1/openapi.yaml from spec/openapi
 
   # AI provider SDKs are optional at runtime (hosts add the one they use); the specs
