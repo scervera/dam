@@ -20,6 +20,9 @@ RSpec.describe "Uploads in pieces" do
 
   def json = response.parsed_body
 
+  # On disk a finished file needs room twice while it's put in storage; in a bucket, once.
+  def copies = S3Storage.enabled? ? 1 : 2
+
   def announce(user_headers = headers, **attrs)
     post "/api/v1/uploads", params: { upload: { filename: "Beach.jpg", byte_size: jpeg.bytesize, content_type: "image/jpeg" }.merge(attrs) },
                             headers: user_headers, as: :json
@@ -127,15 +130,14 @@ RSpec.describe "Uploads in pieces" do
   end
 
   it "refuses a file there is no room for" do
-    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + jpeg.bytesize)
+    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + (copies * jpeg.bytesize) - 1)
     announce
     expect(response).to have_http_status(:insufficient_storage)
     expect(json["code"]).to eq("no_space")
   end
 
-  # The test service is on disk, so each file needs room twice while it's put in storage.
   it "counts what other unfinished uploads still have to send" do
-    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + (3 * jpeg.bytesize) - 1)
+    allow(Dam::AssetUpload).to receive(:free_bytes).and_return(Dam.config.upload_reserve_bytes.call + ((copies + 1) * jpeg.bytesize) - 1)
     announce(byte_size: jpeg.bytesize, client_id: "a")
     expect(response).to have_http_status(:created)
 

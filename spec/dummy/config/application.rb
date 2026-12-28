@@ -18,6 +18,8 @@ module Dummy
     config.api_only = true
     config.autoload_lib(ignore: %w[assets tasks])
     config.active_job.queue_adapter = :test
-    config.active_storage.service = :test
+    # Files on disk, or with STORAGE_PROVIDER=s3 in a real S3-compatible bucket (bin/test-garage,
+    # spec/support/s3_storage.rb), so S3-only code paths are tested as hosts run them.
+    config.active_storage.service = ENV["STORAGE_PROVIDER"] == "s3" ? :s3 : :test
   end
 end

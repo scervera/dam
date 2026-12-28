@@ -39,7 +39,7 @@ RSpec.describe "Stream credentials" do
   end
 
   describe "GET /assets/:id/stream_url" do
-    it "returns a signed stream URL that plays the file, with ranges, while files are on Disk" do
+    it "returns a signed stream URL that plays the file, with ranges, while files are on Disk", :disk_storage do
       body = stream_url_for(asset)
 
       expect(response).to have_http_status(:ok)
@@ -57,8 +57,30 @@ RSpec.describe "Stream credentials" do
       expect(response.body.b).to eq(png[5..27])
     end
 
+    # With S3 storage the URL is signed by the bucket, which serves the file and ranges itself.
+    it "returns a URL signed by the bucket that serves the file, with ranges, with S3 storage", :s3_storage do
+      body = stream_url_for(asset)
+
+      expect(response).to have_http_status(:ok)
+      expect(body["url"]).to start_with(ENV.fetch("S3_ENDPOINT")).and include("X-Amz-Signature")
+      expect(body["url"]).not_to include(user.api_token)
+
+      url = URI(body["url"])
+      expect(Net::HTTP.get_response(url).body.b).to eq(png)
+      ranged = Net::HTTP.start(url.host, url.port) { |http| http.get(url.request_uri, "Range" => "bytes=5-27") }
+      expect(ranged.code).to eq("206")
+      expect(ranged.body.b).to eq(png[5..27])
+    end
+
+    it "streams through the app from the bucket when stream_url_strategy is :signed", :s3_storage do
+      allow(Dam.config).to receive(:stream_url_strategy).and_return(:signed)
+      get path_of(stream_url_for(asset)["url"]), headers: { "Range" => "bytes=5-27" }
+      expect(response).to have_http_status(:partial_content)
+      expect(response.body.b).to eq(png[5..27])
+    end
+
     it "honors stream_token_ttl" do
-      allow(Dam.config).to receive(:stream_token_ttl).and_return(10.minutes)
+      allow(Dam.config).to receive_messages(stream_token_ttl: 10.minutes, stream_url_strategy: :signed)
       expect(Time.iso8601(stream_url_for(asset)["expires_at"])).to be_within(1.minute).of(10.minutes.from_now)
     end
 
@@ -199,6 +221,7 @@ RSpec.describe "Stream credentials" do
     end
 
     it "lets a token from one user's stream_url work in a fresh session (no cookies or headers)" do
+      allow(Dam.config).to receive(:stream_url_strategy).and_return(:signed)
       url = stream_url_for(asset)["url"]
       reset!
       get path_of(url)
@@ -255,7 +278,7 @@ RSpec.describe "Stream credentials" do
         original.call(range)
       end
       expect_any_instance_of(ActiveStorage::Blob).not_to receive(:download)
-      expect_any_instance_of(ActiveStorage::Service::DiskService).not_to receive(:download)
+      expect_any_instance_of(ActiveStorage::Blob.service.class).not_to receive(:download)
 
       get "/api/v1/assets/#{asset.id}/stream", params: { st: token }, headers: { "Range" => "bytes=5-27" }
 
