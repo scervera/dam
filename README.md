@@ -279,6 +279,18 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 
+### Accepted types
+
+`Dam::Asset.accepted_file_types` lists what the library takes, so your app can publish it and clients can skip other files before sending them:
+
+```ruby
+{ content_type: "image/vnd.adobe.photoshop", extensions: [ "psb", "psd" ], file_type: "image", editable: false }
+```
+
+`content_type` is what to declare for a file with one of the `extensions` (lowercase, without the dot; each is in one entry only). `file_type` is the asset's category, which drop zones filter on: one that takes `document` takes `pdf` too. `editable` is false for files that the image editor and watermarks can't use. Accepted types that no extension leads to are left out.
+
+The list is a first check. The server still reads the start of the file: the declared type counts only when the contents aren't recognised, or when it is a more specific kind of what they show (an Illustrator file is a PDF inside).
+
 ### Design files and documents
 
 | Files | Type | Category | Thumbnail and preview |
