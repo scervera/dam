@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0
+
+### Added
+- `Dam::Asset.accepted_file_types`: the accepted types with their extensions, category (`file_type`) and whether they can be edited and watermarked, for an app to publish to clients that check files before sending them. See "Accepted types" in the README.
+
 ## 0.13.0
 
 ### Added

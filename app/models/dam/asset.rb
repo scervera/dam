@@ -134,7 +134,7 @@ module Dam
     end
 
     # Accepted file types
-    def accepted_types
+    def self.accepted_types
       %w[
         image/jpeg image/png image/gif image/webp image/tiff image/bmp image/heic image/heif
         video/mp4 video/avi video/mov video/quicktime video/x-m4v video/m4v video/wmv video/flv video/webm
@@ -154,6 +154,33 @@ module Dam
       ] + DOCUMENT_CONTENT_TYPES + Dam::DesignFile::IMAGE_TYPES
     end
 
+    def accepted_types = self.class.accepted_types
+
+    # The accepted types for clients that check a file by its extension before sending it: what
+    # to declare as its content type, and what the asset's file_type and editable_image? will
+    # be. Accepted types that no extension leads to (other names for a type, mostly) are left out.
+    def self.accepted_file_types
+      extensions = Marcel::EXTENSIONS.group_by { |_, type| type }.transform_values { |pairs| pairs.map(&:first).sort }
+      accepted_types.filter_map do |type|
+        next unless extensions.key?(type)
+
+        { content_type: type, extensions: extensions[type], file_type: file_type_for(type), editable: editable_type?(type) }
+      end
+    end
+
+    # The file_type of files with this content type.
+    def self.file_type_for(content_type)
+      case content_type
+      when %r{\Aimage/} then "image"
+      when %r{\Avideo/} then "video"
+      when %r{\Aaudio/} then "audio"
+      when Dam::DesignFile::PDF then "pdf"
+      else "document"
+      end
+    end
+
+    def self.editable_type?(content_type) = file_type_for(content_type) == "image" && !Dam::DesignFile.design?(content_type)
+
     # File type categorization
     def file_type
       return nil unless file.attached?
@@ -163,18 +190,7 @@ module Dam
         return "image"
       end
 
-      content_type = file.content_type
-      if content_type.start_with?("image/")
-        "image"
-      elsif content_type.start_with?("video/")
-        "video"
-      elsif content_type.start_with?("audio/")
-        "audio"
-      elsif content_type == "application/pdf"
-        "pdf"
-      else
-        "document"
-      end
+      self.class.file_type_for(file.content_type)
     end
 
     def file_size
