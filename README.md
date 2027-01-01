@@ -290,6 +290,8 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 | EPS `.eps` | `application/postscript` | document | The preview inside, if any |
 | PDF | `application/pdf` | document | The first page |
 
+PDF previews are made by `Dam::PdfPreviewJob`, after every other job and, with Solid Queue, one at a time. To make those of PDFs uploaded before 0.13.0, enqueue it once without arguments (`Dam::PdfPreviewJob.perform_later`).
+
 Photoshop, Illustrator and PDF files are drawn in a separate process with a time limit, memory limits and none of the app's environment, because libvips's loaders for them aren't meant for untrusted files; they stay blocked in the app itself (`Vips.block_untrusted`).
 
 Pixelmator can also save a document as a folder that macOS shows as one file. Those can't be uploaded.

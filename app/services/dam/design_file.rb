@@ -30,6 +30,10 @@ module Dam
     # Longest side of a drawn picture, in pixels: the size of a preview.
     RENDER_SIZE = 1920
     RENDER_TIMEOUT = 120
+    # Drawing in the background gives way to other processes, so it gets longer on the clock
+    # (its CPU time has the same limit), and uses one thread.
+    BACKGROUND_TIMEOUT = 600
+    BACKGROUND_ENV = { "DAM_RENDER_NICE" => "19", "VIPS_CONCURRENCY" => "1" }.freeze
     # Largest embedded preview (or IDML metadata) read, whatever the archive says its size is.
     MAX_EMBEDDED_BYTES = 64.megabytes
 
@@ -62,12 +66,13 @@ module Dam
     def pixelmator?(head) = PIXELMATOR_SIGNATURES.any? { |signature| head.to_s.b.start_with?(signature) }
 
     # A Tempfile with a picture of the file at path, in a format libvips reads; nil when it
-    # can't be drawn and has no preview inside. The caller unlinks it.
-    def picture_of(path, content_type)
+    # can't be drawn and has no preview inside. The caller unlinks it. With background, drawing
+    # runs at the lowest CPU priority.
+    def picture_of(path, content_type, background: false)
       case content_type.to_s
-      when PHOTOSHOP then (render("photoshop", path) if starts_with?(path, "8BPS")) || embedded(path, PHOTOSHOP)
-      when PDF then render("pdf", path) if starts_with?(path, "%PDF")
-      when ILLUSTRATOR then (render("pdf", path) if starts_with?(path, "%PDF")) || embedded(path, ILLUSTRATOR)
+      when PHOTOSHOP then (render("photoshop", path, background) if starts_with?(path, "8BPS")) || embedded(path, PHOTOSHOP)
+      when PDF then render("pdf", path, background) if starts_with?(path, "%PDF")
+      when ILLUSTRATOR then (render("pdf", path, background) if starts_with?(path, "%PDF")) || embedded(path, ILLUSTRATOR)
       when PIXELMATOR then quick_look(path)
       when IDML then idml_preview(path)
       when INDESIGN, EPS then embedded(path, content_type.to_s)
@@ -76,18 +81,20 @@ module Dam
 
     def starts_with?(path, signature) = File.binread(path, signature.bytesize) == signature.b
 
-    def render(kind, path)
+    def render(kind, path, background)
       output = Tempfile.new([ "design", ".png" ], binmode: true)
       output.close
       log = Tempfile.new("design-log")
+      timeout = background ? BACKGROUND_TIMEOUT : RENDER_TIMEOUT
       env = ENV.to_h.slice(*PASSED_ENV).merge(MAGICK_LIMITS, "RUBYLIB" => $LOAD_PATH.map(&:to_s).join(File::PATH_SEPARATOR))
+      env.merge!(BACKGROUND_ENV) if background
       pid = Process.spawn(env, RbConfig.ruby, "--disable=gems", Dam::Engine.root.join("lib/dam/render_page.rb").to_s,
                           kind, path.to_s, output.path, RENDER_SIZE.to_s,
                           unsetenv_others: true, in: File::NULL, out: log.path, err: [ log.path, "a" ], rlimit_cpu: RENDER_TIMEOUT)
-      status = wait_for(pid)
+      status = wait_for(pid, timeout)
       return output if status&.success? && File.size?(output.path)
 
-      reason = status ? File.read(log.path, 1000).to_s.scrub.lines.first&.strip : "took more than #{RENDER_TIMEOUT} seconds"
+      reason = status ? File.read(log.path, 1000).to_s.scrub.lines.first&.strip : "took more than #{timeout} seconds"
       Rails.logger.warn "Couldn't draw the #{kind} file: #{reason || status}"
       output.unlink
       nil
@@ -96,8 +103,8 @@ module Dam
     end
 
     # The process's status, or nil after stopping it for taking too long.
-    def wait_for(pid)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + RENDER_TIMEOUT
+    def wait_for(pid, timeout)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
       loop do
         _, status = Process.wait2(pid, Process::WNOHANG)
         return status if status

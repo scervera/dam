@@ -83,8 +83,10 @@ module Dam
       self.accepted_file_types = Array(types).compact.uniq
     end
 
+    # Takes Dam::Asset#file_type. PDFs are documents here, as in the library's filters.
     def accepts_file_type?(asset_type)
-      accepted_file_types_array.include?(asset_type.to_s)
+      types = accepted_file_types_array
+      types.include?(asset_type.to_s) || (asset_type.to_s == "pdf" && types.include?("document"))
     end
 
     private

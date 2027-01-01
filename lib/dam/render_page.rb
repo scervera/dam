@@ -3,6 +3,10 @@
 # the app keeps them blocked, and a file that crashes or hangs them only costs this process.
 #
 #   ruby render_page.rb photoshop|pdf SOURCE OUTPUT SIZE
+#
+# DAM_RENDER_NICE lowers its CPU priority (19 is the lowest), before libvips starts its threads.
+Process.setpriority(Process::PRIO_PROCESS, 0, Integer(ENV["DAM_RENDER_NICE"])) if ENV["DAM_RENDER_NICE"]
+
 require "vips"
 
 kind, source, output, size = ARGV

@@ -4,15 +4,19 @@
 
 ### Added
 - **Design files**: Photoshop (`.psd`, `.psb`), Illustrator (`.ai`, `.ait`), InDesign (`.indd`, `.indt`, `.idml`), Pixelmator (`.pxd`, `.pxm`) and EPS. Photoshop files, and Illustrator files saved with PDF content (the default), get a thumbnail and preview drawn from their contents. InDesign, Pixelmator and EPS files get the preview saved inside them, when there is one; it can be small. See "Design files" in the README.
-- **Thumbnails and previews of PDFs**, from their first page.
+- **Thumbnails and previews of PDFs**, from their first page. `Dam::PdfPreviewJob` makes them out of the way of other work: after every other job, one PDF at a time with Solid Queue, and drawing at the lowest CPU priority. `perform_later` with no arguments enqueues one job per PDF that has no thumbnail.
 - `Dam::DesignFile`, `Dam::Asset#design_file?`, `#pictured?` and `#editable_image?`.
 
 ### Changed
 - Photoshop and Pixelmator files are images (`image/vnd.adobe.photoshop`, `image/x-pixelmator`): they appear in the image category and can be tagged by AI and searched for faces, from their preview. They can't be edited (`POST /assets/:id/derivatives`) or watermarked: both answer 422. Without a preview, their `thumbnail_url` and `preview_url` are null rather than the original, which browsers can't show.
 - New dependency: `rubyzip`.
+- Originals are copied from storage in chunks to make thumbnails, not read into memory whole.
+
+### Fixed
+- **Drop zones refused PDFs** even when they take documents.
 
 ### Upgrading
-Photoshop files need a libvips with ImageMagick, and Illustrator files and PDFs one with Poppler or PDFium (Debian's `libvips42` and Homebrew's `vips` have them). Without them these files are accepted, and have no preview, or only the small one saved inside. PDFs already in the library have no thumbnail until `Dam::AssetThumbnailJob.perform_later(id)` runs for them.
+Photoshop files need a libvips with ImageMagick, and Illustrator files and PDFs one with Poppler or PDFium (Debian's `libvips42` and Homebrew's `vips` have them). Without them these files are accepted, and have no preview, or only the small one saved inside. Enqueue `Dam::PdfPreviewJob` once (for example from a migration) for the PDFs already in the library.
 
 ## 0.12.3
 

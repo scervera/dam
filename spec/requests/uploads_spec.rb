@@ -206,6 +206,20 @@ RSpec.describe "Uploads in pieces" do
     expect(Dam::AssetUpload.find(id)).to have_attributes(status: "failed", error: "This drop zone doesn't take image files.")
   end
 
+  it "uploads a PDF into a drop zone that takes documents" do
+    owner = create_user(tenant)
+    pdf = DesignFiles.pdf
+    drop_zone = Dam::DropZone.create!(tenant: tenant, owner: owner, name: "Press", accepted_file_types: [ "document" ])
+
+    announce(auth(owner), drop_zone_id: drop_zone.id, filename: "Flyer.pdf", byte_size: pdf.bytesize, content_type: "application/pdf")
+    id = json["id"]
+    send_piece(id, pdf, user_headers: auth(owner))
+    perform_enqueued_jobs(only: Dam::AssetUploadJob) { finish(id, user_headers: auth(owner)) }
+
+    expect(Dam::AssetUpload.find(id)).to have_attributes(status: "done", error: nil)
+    expect(drop_zone.drop_zone_files.sole.asset).to be_pdf
+  end
+
   it "adds the asset to one of the sender's collections" do
     collection = Dam::Collection.create!(tenant: tenant, user: writer, name: "Summer", is_public: false)
     id = upload_file(collection_id: collection.id)

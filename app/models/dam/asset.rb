@@ -201,11 +201,12 @@ module Dam
       "#{(file_size / 1024.0**exp).round(2)} #{units[exp]}"
     end
 
-    def generate_thumbnail
+    # With background, a picture of the contents (see pictured?) is drawn at low CPU priority.
+    def generate_thumbnail(background: false)
       return unless file.attached?
 
       if image? || pictured?
-        generate_image_thumbnail
+        generate_image_thumbnail(background: background)
       elsif video?
         generate_video_thumbnail
       end
@@ -238,6 +239,7 @@ module Dam
     def enqueue_thumbnail_generation
       return unless file.attached?
       return if thumbnail.attached? && (preview.attached? || !(image? || pictured?))
+      return enqueue_pdf_preview if pdf?
 
       if requires_thumbnail?
         begin
@@ -251,6 +253,12 @@ module Dam
           end
         end
       end
+    end
+
+    def enqueue_pdf_preview
+      Dam::PdfPreviewJob.set(priority: Dam::PdfPreviewJob::NEW_UPLOAD_PRIORITY).perform_later(id)
+    rescue StandardError => e
+      Rails.logger.error "Failed to enqueue the preview of PDF #{id}: #{e.message}"
     end
 
     def enqueue_ai_auto_tagging
@@ -491,15 +499,14 @@ module Dam
     # channel get WebP derivatives, which keep their transparency; the others get JPEG. With
     # only_if_transparent, does nothing unless the source has an alpha channel (for backfills).
     # Returns true when it attached derivatives.
-    def generate_image_thumbnail(only_if_transparent: false)
+    def generate_image_thumbnail(only_if_transparent: false, background: false)
       temp_file = Tempfile.new([ "image", File.extname(file.filename.to_s) ])
       temp_file.binmode
-      temp_file.write(file.download)
-      temp_file.rewind
+      file.download { |chunk| temp_file.write(chunk) }
       temp_file.close
 
       if pictured?
-        picture = Dam::DesignFile.picture_of(temp_file.path, file.content_type)
+        picture = Dam::DesignFile.picture_of(temp_file.path, file.content_type, background: background)
         unless picture
           Rails.logger.info "No preview for asset #{id}: #{file.content_type} without a picture inside"
           return false
