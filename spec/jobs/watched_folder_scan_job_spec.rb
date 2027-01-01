@@ -64,6 +64,26 @@ RSpec.describe Dam::WatchedFolderScanJob do
       end
     end
 
+    it "skips a private key called .key, which isn't a Keynote document" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "server.key"), "0123456789abcdef")
+        File.binwrite(File.join(dir, "Talk.key"), DesignFiles.iwork)
+
+        expect(scan(dir)).to have_attributes(files_processed: 1, files_skipped: 1, errors_count: 0)
+        expect(Dam::Asset.unscoped.where(tenant: tenant).pluck(:name)).to eq([ "Talk.key" ])
+      end
+    end
+
+    it "leaves the preview of a PDF to the low-priority job" do
+      Dir.mktmpdir do |dir|
+        File.binwrite(File.join(dir, "Flyer.pdf"), DesignFiles.pdf)
+        scan(dir)
+
+        expect(Dam::PdfPreviewJob).to have_been_enqueued.once
+        expect(Dam::AssetThumbnailJob).not_to have_been_enqueued
+      end
+    end
+
     context "with watched_folder_keep_originals" do
       before { allow(Dam.config).to receive(:watched_folder_keep_originals).and_return(true) }
 
@@ -218,14 +238,15 @@ RSpec.describe Dam::WatchedFolderScanJob do
       expect(Dam::Asset.unscoped.where(tenant: tenant).count).to eq(0)
     end
 
-    it "removes oversized and unsupported drops, with a notification" do
+    it "removes oversized drops and puts unsupported ones in quarantine, with a notification" do
       big = drop(uploader, "big.png", DamSpecHelpers::PNG + ("0" * 2.megabytes))
       odd = drop(uploader, "notes.xyz", "plain text")
 
       expect(scan).to have_attributes(files_found: 2, files_processed: 0, files_skipped: 2)
       expect([ File.exist?(big), File.exist?(odd) ]).to eq([ false, false ])
       expect(Dam::WatchFolderNotification.where(watched_folder: folder).pluck(:type))
-        .to include("size_limit_exceeded", "file_import_failed")
+        .to include("size_limit_exceeded", "drop_quarantined")
+      expect(File.exist?(File.join(folder.drop_dir_for(uploader), "⚠️ Not imported", "notes.xyz"))).to be(true)
     end
 
     it "still imports what was dropped before network drops were turned off" do

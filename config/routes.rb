@@ -85,6 +85,7 @@ Dam::Engine.routes.draw do
       end
     end
 
+    resources :quarantined_drops, only: [ :index, :destroy ]
     resources :watched_folders do
       member do
         post :scan_now

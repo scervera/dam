@@ -83,11 +83,11 @@ module Dam
       blob.content_type.to_s.start_with?("video/", "audio/") ? :inline : :attachment
     end
 
-    # Images without a generated thumbnail/preview use the original file.
+    # Images without a generated thumbnail/preview use the original file, if a browser may show it.
     def thumbnail_url(asset)
       if asset.thumbnail.attached?
         blob_url(asset.thumbnail)
-      elsif asset.image?
+      elsif asset.editable_image?
         blob_url(asset.file)
       end
     end
@@ -95,7 +95,7 @@ module Dam
     def preview_url(asset)
       if asset.respond_to?(:preview) && asset.preview.attached?
         blob_url(asset.preview)
-      elsif asset.image?
+      elsif asset.editable_image?
         blob_url(asset.file)
       end
     end

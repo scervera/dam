@@ -279,6 +279,29 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 
+### Design files and documents
+
+| Files | Type | Category | Thumbnail and preview |
+|---|---|---|---|
+| Photoshop `.psd` `.psb` | `image/vnd.adobe.photoshop` | image | Drawn from the merged picture Photoshop saves with the layers |
+| Pixelmator `.pxd` `.pxm` | `image/x-pixelmator` | image | The Quick Look picture inside (often about 512 px) |
+| Illustrator `.ai` `.ait` | `application/illustrator` | document | The first artboard, drawn from the PDF content; otherwise the thumbnail inside |
+| InDesign `.indd` `.indt` `.idml` | `application/x-adobe-indesign`, `application/vnd.adobe.indesign-idml-package` | document | The page preview inside (256 px unless InDesign's preferences say larger) |
+| EPS `.eps` | `application/postscript` | document | The preview inside, if any |
+| PDF | `application/pdf` | document | The first page |
+| Pages `.pages`, Numbers `.numbers`, Keynote `.key` | `application/vnd.apple.pages`, `.numbers`, `.keynote` | document | The preview inside |
+| ePub `.epub` | `application/epub+zip` | document | The cover |
+| Word `.docx` `.dotx`, Excel `.xlsx` `.xltx`, PowerPoint `.pptx` `.potx` `.ppsx` | `application/vnd.openxmlformats-officedocument.…` | document | The thumbnail inside; most have none |
+| Word `.doc`, Excel `.xls`, PowerPoint `.ppt`, text `.txt` `.csv` | | document | None |
+
+Office files saved with a password are accepted, without a preview. Files with macros (`.docm`, `.xlsm`, `.pptm`) aren't accepted.
+
+PDF previews are made by `Dam::PdfPreviewJob`, after every other job and, with Solid Queue, one at a time. To make those of PDFs uploaded before 0.13.0, enqueue it once without arguments (`Dam::PdfPreviewJob.perform_later`).
+
+Photoshop, Illustrator and PDF files are drawn in a separate process with a time limit, memory limits and none of the app's environment, because libvips's loaders for them aren't meant for untrusted files; they stay blocked in the app itself (`Vips.block_untrusted`).
+
+Pixelmator, Pages, Numbers and Keynote can also save a document as a folder that macOS shows as one file. Those can't be uploaded.
+
 ### Network drops
 
 People can upload into a watched folder over the network, through a server your app runs (for example WebDAV) that writes each person's uploads to `<drop_root>/<folder id>/<user id>/`. The gem decides who may drop and imports the files; serving the protocol and signing people in is up to your app.
@@ -286,7 +309,7 @@ People can upload into a watched folder over the network, through a server your 
 - A watched folder has `network_drops` (off by default), `drop_access` (`"writers"`: everyone who can upload, or `"groups"`: only members of `drop_group_ids`) and a `dav_slug`, made once from its name and kept when it is renamed (use it in the share's URL).
 - `folder.drop_allowed?(user)` tells your server whether a user may drop into a folder: drops on, folder active, the user a `dam_writer?` who isn't disabled, and with `"groups"` a member of one of the groups. Viewers never can.
 - `folder.drop_dir_for(user)` is the directory to serve that user. Each person only sees their own uploads.
-- Scans read every user's drop directory recursively, credit each file to its uploader (or `import_user_for` if that account is gone or disabled) and always delete drops after import, whatever `watched_folder_keep_originals` says. Oversized and unsupported drops are removed with a notification. Leftover clutter, empty files and empty folders are cleaned up after an hour.
+- Scans read every user's drop directory recursively, credit each file to its uploader (or `import_user_for` if that account is gone or disabled) and always delete drops after import, whatever `watched_folder_keep_originals` says. Oversized drops are removed with a notification. Drops of an unsupported type, damaged ones, and Pages, Numbers, Keynote and Pixelmator documents that are folders are never imported in part or deleted: they move to a folder called `⚠️ Not imported` in their uploader's drop directory (`Dam::DropQuarantine`). `GET /quarantined_drops` lists them and `DELETE /quarantined_drops/:id` deletes one. Leftover clutter, empty files and empty folders are cleaned up after an hour.
 - Record uploads and refused sign-ins with `Dam::WatchFolderNotification.create_file_dropped` and `create_drop_refused`, so they show in the folder's notifications.
 
 ## AI auto-tagging

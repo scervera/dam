@@ -56,7 +56,7 @@ module Dam
     def validate_source_asset!
       raise ValidationError, "Source asset is required" unless source_asset
       raise ValidationError, "Actor is required" unless actor
-      raise ValidationError, "Only image assets can be edited" unless source_asset.image?
+      raise ValidationError, "Only image assets can be edited" unless source_asset.editable_image?
       raise ValidationError, "Source image file is not attached" unless source_asset.file.attached?
 
       actor_tenant_id =

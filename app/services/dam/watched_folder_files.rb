@@ -19,6 +19,14 @@ module Dam
     # subfolders are removed from drop areas once they are this old.
     DROP_LEFTOVER_AGE = 1.hour
 
+    # Documents that macOS can save as a folder it shows as one file.
+    PACKAGE_EXTENSIONS = %w[.pages .numbers .key .pxd .pxm].freeze
+    # A folder is copied in file by file, with pauses, so it has to be quiet for longer.
+    PACKAGE_SETTLE_SECONDS = 60
+
+    # Whether a folder with this name is such a document. Its files mean nothing on their own.
+    def self.package?(name) = PACKAGE_EXTENSIONS.include?(File.extname(name).downcase)
+
     def self.ignored?(name)
       name.start_with?(".", "~$") || name.casecmp?("Thumbs.db") || name.casecmp?("desktop.ini")
     end
@@ -30,14 +38,16 @@ module Dam
     end
 
     # Files to import: the folder's own files no larger than its max_file_size_bytes, then
-    # the drop areas' files (any size: the import refuses and removes oversized drops).
+    # the drop areas' files (any size: the import refuses and removes oversized drops) and
+    # documents that are folders, as one entry each, for the import to put in quarantine.
     def entries
       own_files + drop_files
     end
 
     # Removes leftovers from the drop areas: ignored and empty files and empty subfolders
-    # older than DROP_LEFTOVER_AGE. Each user's own directory is kept. Errors are logged and
-    # skipped; the next scan tries again.
+    # older than DROP_LEFTOVER_AGE. Each user's own directory is kept, and so is everything in
+    # quarantine and in documents that are folders. Errors are logged and skipped; the next scan
+    # tries again.
     def clean_drop_dirs
       each_user_dir do |user_dir, _user_id|
         # Ages are read before anything is removed (removing a file makes its folder look
@@ -46,7 +56,9 @@ module Dam
         Find.find(user_dir) do |path|
           next if path == user_dir
 
+          Find.prune if Dam::DropQuarantine.directory?(path, user_dir)
           stat = File.lstat(path)
+          Find.prune if package_dir?(path, stat) && package_stats(path).any?
           found << [ path, stat ] if stat.mtime <= @now - DROP_LEFTOVER_AGE
         rescue SystemCallError
           next
@@ -81,6 +93,11 @@ module Dam
             Find.prune
             next
           end
+          Find.prune if Dam::DropQuarantine.directory?(path, user_dir)
+          if path != user_dir && package_dir?(path)
+            entries << Entry.new(path, user_id) if package_settled?(path)
+            Find.prune
+          end
           stat = file_stat(path)
           next unless stat && stat.size.positive? && settled?(stat)
 
@@ -109,6 +126,19 @@ module Dam
       stat if stat.file?
     rescue SystemCallError
       nil
+    end
+
+    def package_dir?(path, stat = File.lstat(path)) = stat.directory? && self.class.package?(File.basename(path))
+
+    # The stats of the files in a folder, except empty ones and clutter.
+    def package_stats(path)
+      Find.find(path).filter_map { |entry| file_stat(entry) unless self.class.ignored?(File.basename(entry)) }.select { |stat| stat.size.positive? }
+    end
+
+    # Has files, and nothing in it has changed for a while.
+    def package_settled?(path)
+      quiet_since = @now - [ @settle_seconds, @settle_seconds.zero? ? 0 : PACKAGE_SETTLE_SECONDS ].max
+      package_stats(path).any? && Find.find(path).all? { |entry| File.lstat(entry).mtime <= quiet_since }
     end
 
     # Whether the file or any folder it is in (below user_dir) has an ignored name, so the

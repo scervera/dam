@@ -93,13 +93,13 @@ class Dam::Api::V1::SmartFoldersController < Dam::Api::V1::BaseController
     if params[:category].present? && params[:category] != "all"
       case params[:category]
       when "image"
-        @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: [ "image/jpeg", "image/png", "image/gif", "image/webp", "image/tiff", "image/bmp", "image/heic", "image/heif" ] })
+        @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: [ "image/jpeg", "image/png", "image/gif", "image/webp", "image/tiff", "image/bmp", "image/heic", "image/heif", *Dam::DesignFile::IMAGE_TYPES ] })
       when "video"
         @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: [ "video/mp4", "video/avi", "video/mov", "video/quicktime", "video/wmv", "video/flv", "video/webm" ] })
       when "audio"
         @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: [ "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/mp3", "audio/aac", "audio/flac", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/x-3gpp", "audio/x-3gpp2", "audio/wma", "audio/x-ms-wma", "audio/x-ms-wax", "audio/x-ms-wmv", "audio/amr", "audio/x-amr", "audio/opus", "audio/x-opus", "audio/vorbis", "audio/x-vorbis", "audio/speex", "audio/x-speex", "audio/gsm", "audio/x-gsm", "audio/basic", "audio/au", "audio/x-au", "audio/snd", "audio/x-snd", "audio/midi", "audio/x-midi", "audio/mid", "audio/x-mid", "audio/rmi", "audio/x-rmi", "audio/x-aiff", "audio/aiff", "audio/x-pn-realaudio", "audio/x-pn-realaudio-plugin", "audio/x-realaudio", "audio/x-pn-aiff", "audio/x-pn-wav", "audio/x-pn-windows-acm", "audio/x-pn-windows-pcm", "audio/x-pn-windows-wma", "audio/x-pn-windows-wmv" ] })
       when "document"
-        @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: [ "application/pdf", "text/plain", "text/csv", "text/html", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation" ] })
+        @assets = @assets.joins(:file_attachment).joins("JOIN active_storage_blobs ON active_storage_attachments.blob_id = active_storage_blobs.id").where(active_storage_blobs: { content_type: Dam::Asset::DOCUMENT_CONTENT_TYPES })
       end
     end
 

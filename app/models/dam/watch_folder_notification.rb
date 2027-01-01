@@ -15,6 +15,7 @@ module Dam
       size_limit_exceeded
       file_dropped
       drop_refused
+      drop_quarantined
     ].freeze
 
     # Associations
@@ -75,6 +76,21 @@ module Dam
         message: "Refused #{email.presence || 'a connection'} from #{ip}: #{reason}",
         status: "unread",
         metadata: { reason: reason, ip: ip, email: email.presence }.compact
+      )
+    end
+
+    # A network drop that couldn't be imported and was moved to its uploader's "Not imported"
+    # folder (Dam::DropQuarantine).
+    def self.create_drop_quarantined(folder, file_path, reason:, dropped_by: nil)
+      create!(
+        watched_folder: folder,
+        tenant: folder.tenant,
+        type: "drop_quarantined",
+        title: "Drop Not Imported",
+        message: "#{File.basename(file_path)} is in the \"Not imported\" folder: #{reason}",
+        file_path: file_path,
+        status: "unread",
+        metadata: { reason: reason, dropped_by: dropped_by && Dam.config.serialize_user.call(dropped_by) }.compact
       )
     end
 

@@ -28,6 +28,14 @@ module Dam
 
     # Source types that can carry an alpha channel.
     ALPHA_CAPABLE_CONTENT_TYPES = %w[image/png image/gif image/webp image/tiff image/heic image/heif image/avif image/svg+xml].freeze
+
+    # What the "document" category lists.
+    DOCUMENT_CONTENT_TYPES = (%w[
+      application/pdf
+      text/plain text/csv text/html
+      application/msword application/vnd.ms-excel application/vnd.ms-powerpoint
+    ] + Dam::DesignFile::OFFICE_TYPES + Dam::DesignFile::IWORK_TYPES + [ Dam::DesignFile::EPUB ] + Dam::DesignFile::DOCUMENT_TYPES).freeze
+
     scope :deleted, -> { where.not(deleted_at: nil) }
     scope :purge_due, -> { where.not(purge_after: nil).where("purge_after <= ?", Time.current) }
     # Not dependent: :nullify, which updates the rows without callbacks: release_derived_assets
@@ -143,12 +151,7 @@ module Dam
         audio/x-realaudio audio/x-pn-aiff audio/x-pn-wav
         audio/x-pn-windows-acm audio/x-pn-windows-pcm
         audio/x-pn-windows-wma audio/x-pn-windows-wmv
-        application/pdf
-        text/plain text/csv text/html
-        application/msword application/vnd.openxmlformats-officedocument.wordprocessingml.document
-        application/vnd.ms-excel application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-        application/vnd.ms-powerpoint application/vnd.openxmlformats-officedocument.presentationml.presentation
-      ]
+      ] + DOCUMENT_CONTENT_TYPES + Dam::DesignFile::IMAGE_TYPES
     end
 
     # File type categorization
@@ -196,11 +199,12 @@ module Dam
       "#{(file_size / 1024.0**exp).round(2)} #{units[exp]}"
     end
 
-    def generate_thumbnail
+    # With background, a picture of the contents (see pictured?) is drawn at low CPU priority.
+    def generate_thumbnail(background: false)
       return unless file.attached?
 
-      if image?
-        generate_image_thumbnail
+      if image? || pictured?
+        generate_image_thumbnail(background: background)
       elsif video?
         generate_video_thumbnail
       end
@@ -232,7 +236,8 @@ module Dam
 
     def enqueue_thumbnail_generation
       return unless file.attached?
-      return if thumbnail.attached? && (preview.attached? || !image?)
+      return if thumbnail.attached? && (preview.attached? || !(image? || pictured?))
+      return enqueue_pdf_preview if pdf?
 
       if requires_thumbnail?
         begin
@@ -248,10 +253,17 @@ module Dam
       end
     end
 
+    def enqueue_pdf_preview
+      Dam::PdfPreviewJob.set(priority: Dam::PdfPreviewJob::NEW_UPLOAD_PRIORITY).perform_later(id)
+    rescue StandardError => e
+      Rails.logger.error "Failed to enqueue the preview of PDF #{id}: #{e.message}"
+    end
+
     def enqueue_ai_auto_tagging
       return unless image?
       return unless file.attached?
       return if ai_auto_tagged_at.present?
+      return if design_file? && !preview.attached? # ThumbnailGenerationJob does it once there's a preview.
       return unless Dam.ai_tagging_enabled?
 
       Dam::Ai::AutoTaggingJob.perform_later(id)
@@ -262,6 +274,7 @@ module Dam
     def enqueue_face_detection
       return unless image?
       return unless file.attached?
+      return if design_file? # ThumbnailGenerationJob does it once there's a preview.
       return unless ENV.fetch("DAM_FACE_DETECTION_ENABLED", "false").to_s.downcase.in?(%w[true 1 yes])
 
       Dam::Ai::FaceDetectionJob.perform_later(id)
@@ -314,12 +327,27 @@ module Dam
       file_type == "document"
     end
 
+    # A Photoshop, Pixelmator, Illustrator, InDesign or EPS file (see Dam::DesignFile).
+    def design_file?
+      Dam::DesignFile.design?(content_type)
+    end
+
+    # Its thumbnail and preview come from a picture of its contents (see Dam::DesignFile).
+    def pictured?
+      Dam::DesignFile.pictured?(content_type)
+    end
+
+    # An image that browsers, the image editor and watermarks can work with.
+    def editable_image?
+      image? && !design_file?
+    end
+
     def auto_imported?
       auto_imported == true
     end
 
     def requires_thumbnail?
-      image? || video? || pdf?
+      image? || video? || pictured?
     end
 
     def derivative?
@@ -469,27 +497,36 @@ module Dam
     # channel get WebP derivatives, which keep their transparency; the others get JPEG. With
     # only_if_transparent, does nothing unless the source has an alpha channel (for backfills).
     # Returns true when it attached derivatives.
-    def generate_image_thumbnail(only_if_transparent: false)
+    def generate_image_thumbnail(only_if_transparent: false, background: false)
       temp_file = Tempfile.new([ "image", File.extname(file.filename.to_s) ])
       temp_file.binmode
-      temp_file.write(file.download)
-      temp_file.rewind
+      file.download { |chunk| temp_file.write(chunk) }
       temp_file.close
 
+      if pictured?
+        picture = Dam::DesignFile.picture_of(temp_file.path, file.content_type, background: background)
+        unless picture
+          Rails.logger.info "No preview for asset #{id}: #{file.content_type} without a picture inside"
+          return false
+        end
+      end
+      source_path = (picture || temp_file).path
+
       require "vips"
-      source = Vips::Image.new_from_file(temp_file.path, access: :sequential)
+      source = Vips::Image.new_from_file(source_path, access: :sequential)
       transparent = source.has_alpha?
       return false if only_if_transparent && !transparent
 
-      # Ensure dimensions are set (from file header); works for all images including generated graphics with no EXIF
-      if image_width.blank? || image_height.blank?
+      # Ensure dimensions are set (from file header); works for all images including generated graphics with no EXIF.
+      # A picture of a document isn't the document's size.
+      if !picture && (image_width.blank? || image_height.blank?)
         update_columns(image_width: source.width, image_height: source.height, updated_at: Time.current)
         Rails.logger.info "Set image dimensions from file for asset #{id}: #{source.width}x#{source.height}"
       end
 
       format = transparent ? DERIVATIVE_FORMATS[:transparent] : DERIVATIVE_FORMATS[:opaque]
-      processed_thumbnail = process_derivative(temp_file.path, 200, format)
-      processed_preview = process_derivative(temp_file.path, 1920, format)
+      processed_thumbnail = process_derivative(source_path, 200, format)
+      processed_preview = process_derivative(source_path, 1920, format)
 
       { thumbnail => [ "thumb", processed_thumbnail ], preview => [ "preview", processed_preview ] }.each do |attachment, (prefix, processed)|
         File.open(processed.path) do |io|
@@ -509,6 +546,7 @@ module Dam
       false
     ensure
       temp_file&.unlink
+      picture&.unlink
       processed_thumbnail&.unlink if processed_thumbnail.respond_to?(:unlink)
       processed_preview&.unlink if processed_preview.respond_to?(:unlink)
     end

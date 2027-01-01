@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.12.0
+  version: 0.13.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -2760,6 +2760,68 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+  "/quarantined_drops":
+    get:
+      summary: List network drops that couldn't be imported
+      tags:
+      - Watched folders
+      operationId: listQuarantinedDrops
+      description: The current user's own. With watched_folder_id, everyone's in that
+        folder with dropped_by (admins and owners). kind is folder for a document
+        that is a folder.
+      parameters:
+      - name: watched_folder_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/QuarantinedDrop"
+                required:
+                - items
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/quarantined_drops/{id}":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: string
+      required: true
+    delete:
+      summary: Delete a network drop that couldn't be imported
+      tags:
+      - Watched folders
+      operationId: deleteQuarantinedDrop
+      parameters:
+      - name: watched_folder_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: No Content
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/face_people":
     get:
       summary: List people
@@ -4115,6 +4177,8 @@ components:
         dav_url:
           type: string
           nullable: true
+        quarantined_count:
+          type: integer
       required:
       - id
       - name
@@ -4141,6 +4205,45 @@ components:
       - drop_group_ids
       - dav_slug
       - dav_url
+      - quarantined_count
+    QuarantinedDrop:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - folder
+          - file
+        size:
+          type: integer
+        dropped_at:
+          type: string
+          format: date-time
+        watched_folder:
+          type: object
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+          required:
+          - id
+          - name
+        dropped_by:
+          type: object
+          additionalProperties: true
+          nullable: true
+      required:
+      - id
+      - name
+      - kind
+      - size
+      - dropped_at
+      - watched_folder
     FolderScan:
       type: object
       properties:

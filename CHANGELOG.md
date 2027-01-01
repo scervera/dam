@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.13.0
+
+### Added
+- **Design files**: Photoshop (`.psd`, `.psb`), Illustrator (`.ai`, `.ait`), InDesign (`.indd`, `.indt`, `.idml`), Pixelmator (`.pxd`, `.pxm`) and EPS. Photoshop files, and Illustrator files saved with PDF content (the default), get a thumbnail and preview drawn from their contents. InDesign, Pixelmator and EPS files get the preview saved inside them, when there is one; it can be small. See "Design files and documents" in the README.
+- **Documents**: ePub, Pages, Numbers and Keynote files, and Office templates and slideshows (`.dotx`, `.xltx`, `.potx`, `.ppsx`). An ePub shows its cover, the others the preview saved inside them, if any; so do Word, Excel and PowerPoint files, though most have none.
+- **Thumbnails and previews of PDFs**, from their first page. `Dam::PdfPreviewJob` makes them out of the way of other work: after every other job, one PDF at a time with Solid Queue, and drawing at the lowest CPU priority. `perform_later` with no arguments enqueues one job per PDF that has no thumbnail.
+- **Quarantine for network drops** that can't be imported: a folder called `⚠️ Not imported` in the uploader's own drop directory. `GET /quarantined_drops` and `DELETE /quarantined_drops/:id` list and delete a user's own, or with `watched_folder_id` everyone's in a folder (admins and owners); watched folders have a `quarantined_count`. Notification type `drop_quarantined`.
+- `Dam::DesignFile`, `Dam::Asset#design_file?`, `#pictured?` and `#editable_image?`.
+
+### Changed
+- Photoshop and Pixelmator files are images (`image/vnd.adobe.photoshop`, `image/x-pixelmator`): they appear in the image category and can be tagged by AI and searched for faces, from their preview. They can't be edited (`POST /assets/:id/derivatives`) or watermarked: both answer 422. Without a preview, their `thumbnail_url` and `preview_url` are null rather than the original, which browsers can't show.
+- New dependency: `rubyzip`.
+- Originals are copied from storage in chunks to make thumbnails, not read into memory whole.
+
+### Fixed
+- **Network drops took apart documents that are folders** (Pages, Numbers, Keynote, Pixelmator): their pictures were imported one by one and the rest was deleted. They now go to quarantine whole. Dropped files of an unsupported type, which were deleted, and damaged ones, which were tried again at every scan, go there too.
+- **Drop zones refused PDFs** even when they take documents.
+- **Word, Excel and PowerPoint files saved with a password were refused**, and so were `.doc` files whose contents Marcel can't tell.
+
+### Upgrading
+Photoshop files need a libvips with ImageMagick, and Illustrator files and PDFs one with Poppler or PDFium (Debian's `libvips42` and Homebrew's `vips` have them). Without them these files are accepted, and have no preview, or only the small one saved inside. Enqueue `Dam::PdfPreviewJob` once (for example from a migration) for the PDFs already in the library.
+
 ## 0.12.3
 
 ### Fixed
