@@ -99,7 +99,8 @@ class Dam::Api::V1::WatchedFoldersController < Dam::Api::V1::BaseController
       max_file_size_display: folder.max_file_size_display,
       auto_tag_names: folder.auto_tag_names,
       unread_notifications_count: folder.unread_notifications_count,
-      dav_url: folder.dav_url
+      dav_url: folder.dav_url,
+      quarantined_count: Dam::DropQuarantine.new(folder).count
     )
   end
 

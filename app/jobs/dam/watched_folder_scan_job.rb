@@ -37,6 +37,7 @@ module Dam
         process_file_batch(batch, folder, scan)
       end
       folder_files.clean_drop_dirs
+      Dam::DropQuarantine.new(folder).tidy
 
       # Mark scan as completed
       scan.mark_completed!
@@ -95,6 +96,12 @@ module Dam
 
       rescue => e
         Rails.logger.error "Failed to import file #{file_path}: #{e.message}"
+        # Its contents won't get better: a damaged drop isn't tried again at every scan.
+        if entry.drop? && e.is_a?(ActiveRecord::RecordInvalid) && e.record.is_a?(Dam::Asset)
+          quarantine(file_path, folder, reason: e.record.errors.full_messages.to_sentence, dropped_by: dropped_by)
+          scan.increment_files_skipped!
+          next
+        end
 
         scan.add_error(file_path, e.message)
 
@@ -120,10 +127,16 @@ module Dam
 
   # Imports one file. Returns :imported, or :skipped for files that are too large, of an
   # unsupported type, or already imported. Network drops (drop: true) are always removed
-  # once imported, and when too large or of an unsupported type; dropped_by owns the asset.
+  # once imported, and when too large; those of an unsupported type, and documents that are
+  # folders, go to quarantine. dropped_by owns the asset.
   def import_file(file_path, folder, scan, drop: false, dropped_by: nil)
     keep_originals = drop ? false : Dam.config.watched_folder_keep_originals
     file_name = File.basename(file_path)
+
+    if drop && File.directory?(file_path)
+      quarantine(file_path, folder, reason: "it's saved as a folder. Save it as a single file, then drop it again.", dropped_by: dropped_by)
+      return :skipped
+    end
 
     file_size = File.size(file_path)
     if drop && file_size > folder.max_file_size_bytes
@@ -148,10 +161,9 @@ module Dam
     end
     if impostor || !Dam::Asset.new.accepted_types.include?(mime_type)
       Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Skipping #{file_name}: unsupported type #{mime_type}"
-      # A drop area is private staging: an unsupported file would wait there forever.
+      # A drop area is private staging: an unsupported file would be tried at every scan.
       if drop
-        Dam::WatchFolderNotification.create_file_import_failed(folder, file_path, impostor ? Dam::FileContents::MESSAGE : "#{mime_type} files can't be imported")
-        remove_unsupported_drop(file_path)
+        quarantine(file_path, folder, reason: impostor ? Dam::FileContents::MESSAGE : "#{mime_type} files can't be imported", dropped_by: dropped_by)
       end
       return :skipped
     end
@@ -229,11 +241,13 @@ module Dam
     Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Couldn't delete oversized file #{file_path}: #{e.message}"
   end
 
-  def remove_unsupported_drop(file_path)
-    File.delete(file_path)
-    Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Deleted unsupported dropped file #{File.basename(file_path)}"
+  # Left where it is when it can't be moved; the next scan tries again.
+  def quarantine(file_path, folder, reason:, dropped_by:)
+    moved_to = Dam::DropQuarantine.new(folder).take(file_path)
+    Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Put #{File.basename(file_path)} in quarantine: #{reason}"
+    Dam::WatchFolderNotification.create_drop_quarantined(folder, moved_to, reason: reason, dropped_by: dropped_by)
   rescue SystemCallError => e
-    Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Couldn't delete unsupported dropped file #{file_path}: #{e.message}"
+    Rails.logger.warn "WATCHED_FOLDER_SCAN_JOB: Couldn't move #{file_path} to quarantine: #{e.message}"
   end
 
   def apply_auto_tags(asset, folder)

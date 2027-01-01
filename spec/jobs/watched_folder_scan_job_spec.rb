@@ -238,14 +238,15 @@ RSpec.describe Dam::WatchedFolderScanJob do
       expect(Dam::Asset.unscoped.where(tenant: tenant).count).to eq(0)
     end
 
-    it "removes oversized and unsupported drops, with a notification" do
+    it "removes oversized drops and puts unsupported ones in quarantine, with a notification" do
       big = drop(uploader, "big.png", DamSpecHelpers::PNG + ("0" * 2.megabytes))
       odd = drop(uploader, "notes.xyz", "plain text")
 
       expect(scan).to have_attributes(files_found: 2, files_processed: 0, files_skipped: 2)
       expect([ File.exist?(big), File.exist?(odd) ]).to eq([ false, false ])
       expect(Dam::WatchFolderNotification.where(watched_folder: folder).pluck(:type))
-        .to include("size_limit_exceeded", "file_import_failed")
+        .to include("size_limit_exceeded", "drop_quarantined")
+      expect(File.exist?(File.join(folder.drop_dir_for(uploader), "⚠️ Not imported", "notes.xyz"))).to be(true)
     end
 
     it "still imports what was dropped before network drops were turned off" do

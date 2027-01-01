@@ -28,6 +28,15 @@ RSpec.describe "DAM API" do
     Dam::WatchedFolder.create!(name: "Inbox", path: Dir.tmpdir, scan_frequency_value: 5, scan_frequency_unit: "minutes",
                                max_file_size_bytes: 10.megabytes, tenant: tenant)
   end
+  let(:a_quarantined_drop) do
+    allow(Dam.config).to receive(:drop_root).and_return(Dir.mktmpdir)
+    quarantine = Dam::DropQuarantine.new(a_watched_folder)
+    path = File.join(a_watched_folder.drop_dir_for(user), "data.xyz")
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "x")
+    quarantine.take(path)
+    quarantine.items.sole
+  end
   let(:a_person) { Dam::FacePerson.create!(name: "Ana", tenant: tenant) }
   let(:a_face) { Dam::FaceDetection.create!(asset: an_asset, tenant: tenant, bounding_box: { left: 0.1 }) }
 
@@ -594,6 +603,22 @@ RSpec.describe "DAM API" do
              returns: object({ notifications: list(ref(:WatchedFolderNotification)), unread_count: integer }) do
       before { Dam::WatchFolderNotification.create_scan_completed(a_watched_folder, 2, 0) }
     end
+  end
+
+  path "/quarantined_drops" do
+    endpoint :get, "List network drops that couldn't be imported", id: "listQuarantinedDrops", tag: "Watched folders",
+             query: { watched_folder_id: integer }, returns: object({ items: list(ref(:QuarantinedDrop)) }),
+             about: "The current user's own. With watched_folder_id, everyone's in that folder with dropped_by (admins and owners). " \
+                    "kind is folder for a document that is a folder." do
+      before { a_quarantined_drop }
+    end
+  end
+
+  path "/quarantined_drops/{id}" do
+    parameter name: :id, in: :path, schema: string
+    let(:id) { a_quarantined_drop.id }
+    endpoint :delete, "Delete a network drop that couldn't be imported", id: "deleteQuarantinedDrop", tag: "Watched folders", status: 204,
+             query: { watched_folder_id: integer }
   end
 
   # --- Faces
