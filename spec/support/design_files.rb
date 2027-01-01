@@ -53,4 +53,21 @@ module DesignFiles
   def idml = zip("mimetype" => "application/vnd.adobe.indesign-idml-package", "META-INF/metadata.xml" => xmp)
   def pixelmator = zip("metadata.info" => "x", "QuickLook/Icon.webp" => "x", "QuickLook/Thumbnail.webp" => picture(".webp"))
   def eps = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EOF\n"
+  def iwork = zip("Index/Document.iwa" => "x", "preview-micro.jpg" => "x", "preview.jpg" => picture(".jpg"), "preview-web.jpg" => "x")
+  def iwork09 = zip("index.xml" => "x", "QuickLook/Thumbnail.jpg" => picture(".jpg"), "QuickLook/Preview.pdf" => "x")
+  def office(picture: true) = zip({ "[Content_Types].xml" => "<Types/>", "docProps/thumbnail.jpeg" => (self.picture(".jpg") if picture) }.compact)
+
+  # A file an Office program saved with a password, or an old .doc: an OLE container.
+  def ole = "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".b + "\0".b * 600
+
+  # metadata and item are how the book says which image is its cover.
+  def epub(metadata: "", item: 'id="img1" properties="cover-image"')
+    zip("mimetype" => "application/epub+zip",
+        "META-INF/container.xml" => '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>',
+        "OEBPS/book.opf" => <<~XML, "OEBPS/images/front 1.jpg" => picture(".jpg"), "OEBPS/other.jpg" => "x")
+          <package xmlns="http://www.idpf.org/2007/opf"><metadata>#{metadata}</metadata><manifest>
+          <item id="other" href="other.jpg" media-type="image/jpeg"/>
+          <item #{item} href="images/front%201.jpg" media-type="image/jpeg"/></manifest></package>
+        XML
+  end
 end

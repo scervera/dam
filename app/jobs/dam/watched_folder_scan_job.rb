@@ -141,12 +141,16 @@ module Dam
 
     # Detect the type from the file's contents (and name), without running a shell command:
     # file names come from whoever can write to the watched folder.
-    mime_type = File.open(file_path, "rb") { |io| Marcel::MimeType.for(io, name: file_name) }
-    unless Dam::Asset.new.accepted_types.include?(mime_type)
+    # A private key called server.key isn't a Keynote document: it's skipped like other types.
+    mime_type, impostor = File.open(file_path, "rb") do |io|
+      type = Marcel::MimeType.for(io, name: file_name)
+      [ type, Dam::FileContents.impostor?(io, type) ]
+    end
+    if impostor || !Dam::Asset.new.accepted_types.include?(mime_type)
       Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: Skipping #{file_name}: unsupported type #{mime_type}"
       # A drop area is private staging: an unsupported file would wait there forever.
       if drop
-        Dam::WatchFolderNotification.create_file_import_failed(folder, file_path, "#{mime_type} files can't be imported")
+        Dam::WatchFolderNotification.create_file_import_failed(folder, file_path, impostor ? Dam::FileContents::MESSAGE : "#{mime_type} files can't be imported")
         remove_unsupported_drop(file_path)
       end
       return :skipped
@@ -206,8 +210,9 @@ module Dam
     # Move semantics: remove the original once it's safely stored.
     delete_original_file(file_path, asset) unless keep_originals
 
-    # Generate thumbnail in background if needed
-    if asset.requires_thumbnail?
+    # Generate thumbnail in background if needed. A PDF's is already queued, at a low priority
+    # (Dam::PdfPreviewJob).
+    if asset.requires_thumbnail? && !asset.pdf?
       Dam::AssetThumbnailJob.perform_later(asset.id)
     end
 

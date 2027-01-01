@@ -15,7 +15,7 @@ module Dam
     # True when content_type is a photo, video or audio type that the contents of io don't
     # bear out. Reads the start of io and rewinds it.
     def mismatch?(io, content_type)
-      return !pixelmator?(io) if content_type.to_s == Dam::DesignFile::PIXELMATOR
+      return true if impostor?(io, content_type)
 
       kind = family(content_type)
       return false unless kind && recognisable?(content_type)
@@ -26,9 +26,10 @@ module Dam
       family(by_contents) != kind
     end
 
-    def pixelmator?(io)
+    # A file that only shares its extension with a kind of document (see Dam::DesignFile).
+    def impostor?(io, content_type)
       io.rewind
-      Dam::DesignFile.pixelmator?(io.read(8))
+      Dam::DesignFile.impostor?(io.read(8), content_type)
     ensure
       io.rewind
     end

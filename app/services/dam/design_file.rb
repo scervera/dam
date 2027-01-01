@@ -6,12 +6,14 @@ require "zip"
 Zip.warn_invalid_date = false
 
 module Dam
-  # Photoshop, Illustrator, InDesign, Pixelmator, EPS and PDF files: which types they are, and a
-  # picture of their contents to make the thumbnail and preview from.
+  # Photoshop, Illustrator, InDesign, Pixelmator, EPS, PDF, ePub, Pages, Numbers, Keynote and
+  # Office files: which types they are, and a picture of their contents to make the thumbnail
+  # and preview from.
   #
   # Photoshop and PDF-compatible Illustrator files are drawn from their contents. No free
   # software draws InDesign or Pixelmator documents, so for those (and as a fallback for the
-  # others) it's the preview the program saved inside the file, which can be small.
+  # others) it's the preview the program saved inside the file, which can be small. The same
+  # goes for Pages, Numbers and Keynote; Office files rarely have one. An ePub has its cover.
   module DesignFile
     PHOTOSHOP = "image/vnd.adobe.photoshop".freeze
     PIXELMATOR = "image/x-pixelmator".freeze
@@ -26,6 +28,17 @@ module Dam
     IMAGE_TYPES = [ PHOTOSHOP, PIXELMATOR ].freeze
     DOCUMENT_TYPES = [ ILLUSTRATOR, INDESIGN, IDML, EPS ].freeze
     TYPES = (IMAGE_TYPES + DOCUMENT_TYPES).freeze
+
+    PAGES = "application/vnd.apple.pages".freeze
+    NUMBERS = "application/vnd.apple.numbers".freeze
+    KEYNOTE = "application/vnd.apple.keynote".freeze
+    IWORK_TYPES = [ PAGES, NUMBERS, KEYNOTE ].freeze
+    EPUB = "application/epub+zip".freeze
+    # Documents, templates and slideshows; not those with macros.
+    OFFICE_TYPES = %w[
+      wordprocessingml.document wordprocessingml.template spreadsheetml.sheet spreadsheetml.template
+      presentationml.presentation presentationml.template presentationml.slideshow
+    ].map { |kind| "application/vnd.openxmlformats-officedocument.#{kind}".freeze }.freeze
 
     # Longest side of a drawn picture, in pixels: the size of a preview.
     RENDER_SIZE = 1920
@@ -48,7 +61,12 @@ module Dam
 
     QUICK_LOOK = %r{\AQuickLook/(Preview|Thumbnail)\.(webp|tiff?|png|jpe?g)\z}i
 
-    PIXELMATOR_SIGNATURES = [ "PK\x03\x04".b, "PXMDMETA".b ].freeze
+    IWORK_PICTURE = %r{\A(preview|QuickLook/Thumbnail)\.(jpe?g|png)\z}i
+    OFFICE_PICTURE = %r{\AdocProps/thumbnail\.(jpe?g|png)\z}i
+    EPUB_PICTURE = %r{\Aimage/(jpeg|jpg|png|gif|webp)\z}i
+
+    ZIP_SIGNATURE = "PK\x03\x04".b
+    PIXELMATOR_SIGNATURES = [ ZIP_SIGNATURE, "PXMDMETA".b ].freeze
 
     # Environment for the drawing process: none of the app's secrets, and limits for ImageMagick.
     PASSED_ENV = %w[PATH HOME TMPDIR LANG LC_ALL LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH].freeze
@@ -59,10 +77,18 @@ module Dam
     def design?(content_type) = TYPES.include?(content_type.to_s)
 
     # Types whose thumbnail and preview come from picture_of.
-    def pictured?(content_type) = design?(content_type) || content_type.to_s == PDF
+    def pictured?(content_type) = design?(content_type) || [ PDF, EPUB, *IWORK_TYPES, *OFFICE_TYPES ].include?(content_type.to_s)
 
-    # Whether the start of a file is that of a Pixelmator document (.pxd is also the extension
-    # of Cython source files).
+    # Types known only by a file's extension, which other files have too: .pxd is also Cython
+    # source, and .key a private key. True when the start of the file isn't that of such a document.
+    def impostor?(head, content_type)
+      case content_type.to_s
+      when PIXELMATOR then !pixelmator?(head)
+      when EPUB, *IWORK_TYPES then !head.to_s.b.start_with?(ZIP_SIGNATURE)
+      else false
+      end
+    end
+
     def pixelmator?(head) = PIXELMATOR_SIGNATURES.any? { |signature| head.to_s.b.start_with?(signature) }
 
     # A Tempfile with a picture of the file at path, in a format libvips reads; nil when it
@@ -73,7 +99,10 @@ module Dam
       when PHOTOSHOP then (render("photoshop", path, background) if starts_with?(path, "8BPS")) || embedded(path, PHOTOSHOP)
       when PDF then render("pdf", path, background) if starts_with?(path, "%PDF")
       when ILLUSTRATOR then (render("pdf", path, background) if starts_with?(path, "%PDF")) || embedded(path, ILLUSTRATOR)
-      when PIXELMATOR then quick_look(path)
+      when PIXELMATOR then archived_picture(path, QUICK_LOOK)
+      when *IWORK_TYPES then archived_picture(path, IWORK_PICTURE)
+      when *OFFICE_TYPES then archived_picture(path, OFFICE_PICTURE)
+      when EPUB then epub_cover(path)
       when IDML then idml_preview(path)
       when INDESIGN, EPS then embedded(path, content_type.to_s)
       end
@@ -125,18 +154,50 @@ module Dam
       nil
     end
 
-    # Pixelmator keeps a picture of the document for Finder.
-    def quick_look(path)
+    # The picture of the document that Pixelmator, Apple's and Microsoft's programs save in its
+    # archive, for Finder and Explorer. One called preview is larger than one called thumbnail.
+    def archived_picture(path, names)
       Zip::File.open(path.to_s) do |zip|
-        entry = zip.entries.select { |candidate| candidate.name.match?(QUICK_LOOK) }
+        entry = zip.entries.select { |candidate| candidate.name.match?(names) }
                    .min_by { |candidate| candidate.name.match?(/preview/i) ? 0 : 1 }
         bytes = read_entry(entry)
         return tempfile(bytes) if bytes
       end
       nil
     rescue Zip::Error => e
-      Rails.logger.warn "Couldn't read the Pixelmator file: #{e.message}"
+      Rails.logger.warn "Couldn't read the document's archive: #{e.message}"
       nil
+    end
+
+    # The cover image, which the book's package file names: by a property (ePub 3), by a meta
+    # element (ePub 2), or only by what it's called.
+    def epub_cover(path)
+      Zip::File.open(path.to_s) do |zip|
+        container = xml_entry(zip, "META-INF/container.xml")
+        package_path = container&.at_css("rootfile[full-path]")&.[]("full-path")
+        package = xml_entry(zip, package_path) if package_path
+        next unless package
+
+        images = package.css("manifest > item").select { |item| item["media-type"].to_s.match?(EPUB_PICTURE) }
+        named = package.at_css("metadata > meta[name=cover]")&.[]("content")
+        cover = images.find { |item| item["properties"].to_s.split.include?("cover-image") } ||
+                images.find { |item| named && item["id"] == named } ||
+                images.find { |item| "#{item['id']} #{File.basename(item['href'].to_s)}".match?(/cover/i) }
+        next unless cover
+
+        name = Pathname.new(package_path).dirname.join(CGI.unescapeURIComponent(cover["href"].to_s)).cleanpath.to_s
+        bytes = read_entry(zip.find_entry(name))
+        return tempfile(bytes) if bytes
+      end
+      nil
+    rescue Zip::Error => e
+      Rails.logger.warn "Couldn't read the ePub file: #{e.message}"
+      nil
+    end
+
+    def xml_entry(zip, name)
+      bytes = read_entry(zip.find_entry(name))
+      Nokogiri::XML(bytes).remove_namespaces! if bytes
     end
 
     # IDML keeps its page previews in the XMP metadata, as InDesign does.
@@ -165,6 +226,7 @@ module Dam
       file
     end
 
-    private_class_method :starts_with?, :render, :wait_for, :embedded, :quick_look, :idml_preview, :read_entry, :tempfile
+    private_class_method :starts_with?, :render, :wait_for, :embedded, :archived_picture, :epub_cover, :xml_entry,
+                         :idml_preview, :read_entry, :tempfile
   end
 end

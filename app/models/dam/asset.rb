@@ -33,10 +33,8 @@ module Dam
     DOCUMENT_CONTENT_TYPES = (%w[
       application/pdf
       text/plain text/csv text/html
-      application/msword application/vnd.openxmlformats-officedocument.wordprocessingml.document
-      application/vnd.ms-excel application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-      application/vnd.ms-powerpoint application/vnd.openxmlformats-officedocument.presentationml.presentation
-    ] + Dam::DesignFile::DOCUMENT_TYPES).freeze
+      application/msword application/vnd.ms-excel application/vnd.ms-powerpoint
+    ] + Dam::DesignFile::OFFICE_TYPES + Dam::DesignFile::IWORK_TYPES + [ Dam::DesignFile::EPUB ] + Dam::DesignFile::DOCUMENT_TYPES).freeze
 
     scope :deleted, -> { where.not(deleted_at: nil) }
     scope :purge_due, -> { where.not(purge_after: nil).where("purge_after <= ?", Time.current) }
@@ -334,7 +332,7 @@ module Dam
       Dam::DesignFile.design?(content_type)
     end
 
-    # Its thumbnail and preview come from a picture of its contents (design files and PDFs).
+    # Its thumbnail and preview come from a picture of its contents (see Dam::DesignFile).
     def pictured?
       Dam::DesignFile.pictured?(content_type)
     end
@@ -520,7 +518,7 @@ module Dam
       return false if only_if_transparent && !transparent
 
       # Ensure dimensions are set (from file header); works for all images including generated graphics with no EXIF.
-      # A picture of a design file isn't the document's size.
+      # A picture of a document isn't the document's size.
       if !picture && (image_width.blank? || image_height.blank?)
         update_columns(image_width: source.width, image_height: source.height, updated_at: Time.current)
         Rails.logger.info "Set image dimensions from file for asset #{id}: #{source.width}x#{source.height}"

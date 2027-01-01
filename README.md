@@ -279,7 +279,7 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 
-### Design files
+### Design files and documents
 
 | Files | Type | Category | Thumbnail and preview |
 |---|---|---|---|
@@ -289,12 +289,18 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 | InDesign `.indd` `.indt` `.idml` | `application/x-adobe-indesign`, `application/vnd.adobe.indesign-idml-package` | document | The page preview inside (256 px unless InDesign's preferences say larger) |
 | EPS `.eps` | `application/postscript` | document | The preview inside, if any |
 | PDF | `application/pdf` | document | The first page |
+| Pages `.pages`, Numbers `.numbers`, Keynote `.key` | `application/vnd.apple.pages`, `.numbers`, `.keynote` | document | The preview inside |
+| ePub `.epub` | `application/epub+zip` | document | The cover |
+| Word `.docx` `.dotx`, Excel `.xlsx` `.xltx`, PowerPoint `.pptx` `.potx` `.ppsx` | `application/vnd.openxmlformats-officedocument.…` | document | The thumbnail inside; most have none |
+| Word `.doc`, Excel `.xls`, PowerPoint `.ppt`, text `.txt` `.csv` | | document | None |
+
+Office files saved with a password are accepted, without a preview. Files with macros (`.docm`, `.xlsm`, `.pptm`) aren't accepted.
 
 PDF previews are made by `Dam::PdfPreviewJob`, after every other job and, with Solid Queue, one at a time. To make those of PDFs uploaded before 0.13.0, enqueue it once without arguments (`Dam::PdfPreviewJob.perform_later`).
 
 Photoshop, Illustrator and PDF files are drawn in a separate process with a time limit, memory limits and none of the app's environment, because libvips's loaders for them aren't meant for untrusted files; they stay blocked in the app itself (`Vips.block_untrusted`).
 
-Pixelmator can also save a document as a folder that macOS shows as one file. Those can't be uploaded.
+Pixelmator, Pages, Numbers and Keynote can also save a document as a folder that macOS shows as one file. Those can't be uploaded.
 
 ### Network drops
 
