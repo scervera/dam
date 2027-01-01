@@ -72,8 +72,11 @@ module Dam
         Dam::Tag.where(tenant_id: asset.tenant_id).pluck(:name)
       end
 
-      # The preview (a 1920px JPEG) when there is one, otherwise the original file.
+      # The preview (a 1920px JPEG) when there is one, otherwise the original file (never a
+      # design file, which no provider reads).
       def image_for_tagging
+        return nil if asset.design_file? && !asset.preview.attached?
+
         attachment = asset.preview.attached? ? asset.preview : asset.file
         return nil unless attachment&.attached?
 

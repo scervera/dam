@@ -6,6 +6,7 @@ require "kaminari"
 require "image_processing/vips"
 
 require "dam/version"
+require "dam/file_types"
 require "dam/configuration"
 require "dam/engine"
 

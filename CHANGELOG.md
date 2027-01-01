@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0
+
+### Added
+- **Design files**: Photoshop (`.psd`, `.psb`), Illustrator (`.ai`, `.ait`), InDesign (`.indd`, `.indt`, `.idml`), Pixelmator (`.pxd`, `.pxm`) and EPS. Photoshop files, and Illustrator files saved with PDF content (the default), get a thumbnail and preview drawn from their contents. InDesign, Pixelmator and EPS files get the preview saved inside them, when there is one; it can be small. See "Design files" in the README.
+- **Thumbnails and previews of PDFs**, from their first page.
+- `Dam::DesignFile`, `Dam::Asset#design_file?`, `#pictured?` and `#editable_image?`.
+
+### Changed
+- Photoshop and Pixelmator files are images (`image/vnd.adobe.photoshop`, `image/x-pixelmator`): they appear in the image category and can be tagged by AI and searched for faces, from their preview. They can't be edited (`POST /assets/:id/derivatives`) or watermarked: both answer 422. Without a preview, their `thumbnail_url` and `preview_url` are null rather than the original, which browsers can't show.
+- New dependency: `rubyzip`.
+
+### Upgrading
+Photoshop files need a libvips with ImageMagick, and Illustrator files and PDFs one with Poppler or PDFium (Debian's `libvips42` and Homebrew's `vips` have them). Without them these files are accepted, and have no preview, or only the small one saved inside. PDFs already in the library have no thumbnail until `Dam::AssetThumbnailJob.perform_later(id)` runs for them.
+
 ## 0.12.3
 
 ### Fixed

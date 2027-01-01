@@ -50,8 +50,8 @@ module Dam::Api
       def derivatives
         authorize @asset, :derivatives?
 
-        unless @asset.image?
-          render_error("Only image assets can be edited", :unprocessable_entity)
+        unless @asset.editable_image?
+          render_error(@asset.image? ? DESIGN_FILE_MESSAGE : "Only image assets can be edited", :unprocessable_entity)
           return
         end
 
@@ -553,6 +553,7 @@ module Dam::Api
       def watermarked
         authorize @asset, :download?
         return render_error("Only images can be watermarked", :unprocessable_entity) unless @asset.image?
+        return render_error(DESIGN_FILE_MESSAGE, :unprocessable_entity) if @asset.design_file?
         return render_error("File not attached", :not_found) unless @asset.file.attached?
 
         watermark = Dam.config.watermark_for.call(Dam.current_tenant)
@@ -572,6 +573,9 @@ module Dam::Api
       end
 
       private
+
+      DESIGN_FILE_MESSAGE = "Photoshop and Pixelmator files can't be edited or watermarked here. Export a JPEG or PNG first.".freeze
+      private_constant :DESIGN_FILE_MESSAGE
 
       STREAM_CHUNK_SIZE = 5.megabytes
       private_constant :STREAM_CHUNK_SIZE
@@ -773,7 +777,7 @@ module Dam::Api
         when "audio"
           assets.where("active_storage_blobs.content_type LIKE ?", "audio/%")
         when "document"
-          assets.where(active_storage_blobs: { content_type: [ "application/pdf", "text/plain", "text/csv", "text/html", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation" ] })
+          assets.where(active_storage_blobs: { content_type: Dam::Asset::DOCUMENT_CONTENT_TYPES })
         else
           assets
         end
@@ -1085,7 +1089,7 @@ module Dam::Api
       def asset_thumbnail_url(asset)
         if asset.thumbnail.attached?
           Rails.application.routes.url_helpers.rails_blob_url(asset.thumbnail, host: active_storage_host)
-        elsif asset.image? && asset.file.attached?
+        elsif asset.editable_image? && asset.file.attached?
           Rails.application.routes.url_helpers.rails_blob_url(asset.file, host: active_storage_host)
         else
           nil

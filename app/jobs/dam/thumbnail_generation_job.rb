@@ -13,6 +13,8 @@ module Dam
       if asset.image? && ENV.fetch("DAM_FACE_DETECTION_ENABLED", "false").to_s.downcase.in?(%w[true 1 yes])
         Dam::Ai::FaceDetectionJob.perform_later(asset_id)
       end
+      # Design files are tagged from their preview; other images were enqueued when created.
+      asset.enqueue_ai_auto_tagging if asset.design_file?
     rescue => e
       Rails.logger.error "Error generating thumbnail for asset #{asset_id}: #{e.message}"
       Rails.logger.error e.backtrace.join("\n")

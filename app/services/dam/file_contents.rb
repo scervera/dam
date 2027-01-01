@@ -15,6 +15,8 @@ module Dam
     # True when content_type is a photo, video or audio type that the contents of io don't
     # bear out. Reads the start of io and rewinds it.
     def mismatch?(io, content_type)
+      return !pixelmator?(io) if content_type.to_s == Dam::DesignFile::PIXELMATOR
+
       kind = family(content_type)
       return false unless kind && recognisable?(content_type)
 
@@ -22,6 +24,13 @@ module Dam
       by_contents = Marcel::MimeType.for(io)
       io.rewind
       family(by_contents) != kind
+    end
+
+    def pixelmator?(io)
+      io.rewind
+      Dam::DesignFile.pixelmator?(io.read(8))
+    ensure
+      io.rewind
     end
 
     # "image", or "media" for audio and video, which share containers (MP4, Ogg); nil for others.

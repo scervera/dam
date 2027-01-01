@@ -279,6 +279,21 @@ If the bucket can't start a multipart upload, the upload goes to the server as b
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
 
+### Design files
+
+| Files | Type | Category | Thumbnail and preview |
+|---|---|---|---|
+| Photoshop `.psd` `.psb` | `image/vnd.adobe.photoshop` | image | Drawn from the merged picture Photoshop saves with the layers |
+| Pixelmator `.pxd` `.pxm` | `image/x-pixelmator` | image | The Quick Look picture inside (often about 512 px) |
+| Illustrator `.ai` `.ait` | `application/illustrator` | document | The first artboard, drawn from the PDF content; otherwise the thumbnail inside |
+| InDesign `.indd` `.indt` `.idml` | `application/x-adobe-indesign`, `application/vnd.adobe.indesign-idml-package` | document | The page preview inside (256 px unless InDesign's preferences say larger) |
+| EPS `.eps` | `application/postscript` | document | The preview inside, if any |
+| PDF | `application/pdf` | document | The first page |
+
+Photoshop, Illustrator and PDF files are drawn in a separate process with a time limit, memory limits and none of the app's environment, because libvips's loaders for them aren't meant for untrusted files; they stay blocked in the app itself (`Vips.block_untrusted`).
+
+Pixelmator can also save a document as a folder that macOS shows as one file. Those can't be uploaded.
+
 ### Network drops
 
 People can upload into a watched folder over the network, through a server your app runs (for example WebDAV) that writes each person's uploads to `<drop_root>/<folder id>/<user id>/`. The gem decides who may drop and imports the files; serving the protocol and signing people in is up to your app.
