@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.3
+
+### Fixed
+- **Thumbnails and previews no longer declare the original's resolution.** A photo that said 0.024 dpi gave a 200px thumbnail that macOS drew as 600,000 points wide, enough to run an app out of memory. They are now always 72 dpi.
+- **Thumbnails and previews no longer carry the original's metadata**, which could include a GPS position. Only the colour profile is kept. The asset's `exif_data` is unchanged. Needs libvips 8.15 or later, as watermarks already do.
+
+### Added
+- `Dam::RemakeImageDerivativesJob` remakes the thumbnails and previews of existing images. `perform_later` with no arguments enqueues one job per image, at a low priority so new uploads go first.
+- `Dam::Asset#regenerate_image_derivatives!`.
+
+### Upgrading
+Enqueue `Dam::RemakeImageDerivativesJob` once (for example from a migration): existing thumbnails and previews keep the old resolution and metadata until they are remade.
+
 ## 0.12.2
 
 ### Fixed

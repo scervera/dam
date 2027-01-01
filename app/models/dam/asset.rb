@@ -15,11 +15,16 @@ module Dam
     scope :not_deleted, -> { where(deleted_at: nil) }
 
     # Image derivatives: JPEG has no alpha channel (transparent areas turn black), so sources
-    # with one get WebP, which keeps it and is smaller than PNG.
+    # with one get WebP, which keeps it and is smaller than PNG. Of the original's metadata only
+    # the colour profile is kept: the rest is in exif_data, and could hold a GPS position.
     DERIVATIVE_FORMATS = {
-      opaque: { extension: "jpg", content_type: "image/jpeg", saver: {} },
-      transparent: { extension: "webp", content_type: "image/webp", saver: { quality: 85 } }
+      opaque: { extension: "jpg", content_type: "image/jpeg", saver: { keep: :icc } },
+      transparent: { extension: "webp", content_type: "image/webp", saver: { quality: 85, keep: :icc } }
     }.freeze
+
+    # 72 dpi in libvips's pixels per mm. Derivatives never declare the original's resolution: a
+    # photo saying 0.024 dpi makes its 200px thumbnail 600,000 points wide on macOS.
+    DERIVATIVE_RESOLUTION = 72 / 25.4
 
     # Source types that can carry an alpha channel.
     ALPHA_CAPABLE_CONTENT_TYPES = %w[image/png image/gif image/webp image/tiff image/heic image/heif image/avif image/svg+xml].freeze
@@ -209,6 +214,13 @@ module Dam
       return false unless ALPHA_CAPABLE_CONTENT_TYPES.include?(file.blob.content_type)
 
       generate_image_thumbnail(only_if_transparent: true)
+    end
+
+    # Remakes the thumbnail and preview of an image from its original. Returns true when it did.
+    def regenerate_image_derivatives!
+      return false unless image? && file.attached?
+
+      generate_image_thumbnail
     end
 
     def generate_thumbnail_if_needed
@@ -502,7 +514,9 @@ module Dam
     end
 
     def process_derivative(path, size, format)
-      ImageProcessing::Vips.source(path).resize_to_limit(size, size).convert(format[:extension]).saver(**format[:saver]).call
+      ImageProcessing::Vips.source(path).resize_to_limit(size, size)
+                           .custom { |image| image.copy(xres: DERIVATIVE_RESOLUTION, yres: DERIVATIVE_RESOLUTION) }
+                           .convert(format[:extension]).saver(**format[:saver]).call
     end
 
     def fix_safari_filename
