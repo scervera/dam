@@ -158,6 +158,11 @@ module OpenapiSchemas
                                 watched_folder: object({ id: INTEGER, name: STRING }), dropped_by: nullable(ANY_OBJECT) },
                               optional: [ :dropped_by ]),
       DuplicateDrop: object({ id: INTEGER, name: STRING, asset_id: INTEGER, asset_name: STRING, dropped_at: TIME }),
+      DuplicateGroup: object({ key: STRING.merge(description: "Names the group when merging it"), byte_size: INTEGER, count: INTEGER,
+                               extra_bytes: INTEGER.merge(description: "What all copies but one take"),
+                               blocked: nullable(STRING).merge(description: "Why it can't be merged: versions (several copies have a version " \
+                                                                            "history) or checked_out (a copy that would go is checked out)"),
+                               keep_id: INTEGER.merge(description: "The asset that merging keeps"), assets: list(ref(:Asset)) }),
       FolderScan: object({ id: INTEGER, watched_folder_id: INTEGER, started_at: TIME, completed_at: nullable(TIME),
                            files_found: INTEGER, files_processed: INTEGER, files_skipped: INTEGER, errors_count: INTEGER,
                            error_details: nullable(STRING), status: STRING, created_at: TIME, updated_at: TIME,

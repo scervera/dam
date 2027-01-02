@@ -48,6 +48,8 @@ module Dam
       user.admin? || user.tenant_owner?
     end
 
+    def merge_duplicates? = delete_version?
+
     def download?
       show?
     end
