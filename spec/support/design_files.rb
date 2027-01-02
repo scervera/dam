@@ -1,3 +1,5 @@
+require "zip"
+
 # Small design files, built here so that no real documents are kept in the repository.
 module DesignFiles
   module_function

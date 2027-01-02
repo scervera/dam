@@ -25,6 +25,8 @@ module Dam
     belongs_to :tenant, class_name: Dam.tenant_class_name
     belongs_to :user, class_name: Dam.user_class_name
     belongs_to :asset, class_name: "Dam::Asset", optional: true
+    # The document this file is a new version of (see Dam::DocumentVersions).
+    belongs_to :check_in_asset, class_name: "Dam::Asset", optional: true
 
     # Only the last part of a path, without control characters.
     normalizes :filename, with: ->(name) { File.basename(name.to_s.tr("\\", "/")).gsub(/[[:cntrl:]]/, "").strip }
@@ -33,6 +35,7 @@ module Dam
     validates :client_id, length: { maximum: 100 }
     validates :filename, presence: true, length: { maximum: 255 }
     validates :name, length: { maximum: 255 }
+    validates :note, length: { maximum: 2000 }
     validates :byte_size, numericality: { only_integer: true, greater_than: 0 }
     validates :image_width, :image_height, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
     validates :destination, inclusion: { in: DESTINATIONS }
@@ -93,7 +96,7 @@ module Dam
     def as_api_json
       json = { id: id, status: status, destination: destination, piece_size: bucket? ? part_size : MAX_PIECE,
                byte_size: byte_size, received_bytes: receiving? ? pieces.received_bytes : byte_size, asset_id: asset_id,
-               duplicate: duplicate, error: error }
+               duplicate: duplicate, version: version, error: error, error_code: error_code }
       return json unless bucket? && receiving?
 
       parts = received_parts || []
@@ -112,6 +115,8 @@ module Dam
     # size. Only for assets in the library: the sender hasn't shown that it has the file, so
     # taking one out of the recycle bin waits until the bytes arrive. Returns whether it did.
     def finish_with_match!(checksum)
+      return finish_unchanged!(checksum) if check_in?
+
       match = Dam::Deduplication.match(tenant_id: tenant_id, checksum: checksum, byte_size: byte_size, with_deleted: false)
       return false unless match
       return fail!(drop_zone_refusal(match)) && false if drop_zone_refusal(match)
@@ -121,18 +126,43 @@ module Dam
 
         Dam::Deduplication.absorb(match, tag_names: tag_names)
         add_to_drop_zone(match)
-        done!(match, duplicate: true)
+        done!(match, duplicate: true, version: Dam::Deduplication.version_with(match, checksum: checksum, byte_size: byte_size))
         true
       end
       bucket? ? remove_from_bucket : pieces.delete if finished
       finished
     end
 
-    # Records the asset the file became, or the one that already had it.
-    def done!(asset, duplicate:)
+    # Checks in without the file when it's the same as the document's latest version.
+    def finish_unchanged!(checksum)
+      return fail!("The document was deleted.", code: :deleted) && false unless check_in_asset
+
+      finished = with_lock do
+        next false unless receiving?
+
+        result = Dam::DocumentVersions.check_in_unchanged(check_in_asset, user: user, filename: filename, checksum: checksum,
+                                                                          byte_size: byte_size, base_version: base_version)
+        next false unless result
+
+        checked_in!(result)
+        true
+      end
+      bucket? ? remove_from_bucket : pieces.delete if finished
+      finished
+    rescue Dam::DocumentVersions::Refused => e
+      fail!(e.message, code: e.code) && false
+    end
+
+    def checked_in!(result)
+      update!(status: "done", asset_id: check_in_asset_id, duplicate: result.unchanged?, version: result.number, error: nil)
+    end
+
+    # Records the asset the file became, or the one that already had it: then version is the one
+    # of its versions that has the file, perhaps an older one.
+    def done!(asset, duplicate:, version: nil)
       # The collection may have been deleted meanwhile: the asset is in the library all the same.
       Dam::Collection.where(tenant_id: tenant_id, user_id: user_id).find_by(id: collection_id)&.add_asset(asset) if collection_id
-      update!(status: "done", asset: asset, duplicate: duplicate, error: nil)
+      update!(status: "done", asset: asset, duplicate: duplicate, version: version, error: nil)
     end
 
     def drop_zone = drop_zone_id && Dam::DropZone.where(tenant_id: tenant_id).find_by(id: drop_zone_id)
@@ -149,8 +179,8 @@ module Dam
       drop_zone&.take!(asset, uploaded_by: user, filename: filename, file_size: byte_size)
     end
 
-    def fail!(message)
-      update!(status: "failed", error: message)
+    def fail!(message, code: nil)
+      update!(status: "failed", error: message.truncate(255), error_code: code)
       bucket? ? discard_from_bucket : pieces.delete
     end
 

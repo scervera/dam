@@ -28,6 +28,14 @@ module Dam
     attribute(:file_type) { |asset| AssetUrls.mime_type(asset) }
     attribute(:file_category) { |asset| asset.file_type }
     attribute(:content_type) { |asset| AssetUrls.mime_type(asset) }
+    # What a download should be called, and for a document the filename a new version must have.
+    attribute(:download_filename) { |asset| asset.download_filename if asset.file.attached? }
+    # Of documents and design files (see Dam::DocumentVersions); others stay at version 1.
+    attribute(:versionable, &:versionable?)
+    attribute(:version, &:current_version)
+    attribute(:checked_out_by) { |asset| asset.checkout_json[:checked_out_by] }
+    attribute(:checked_out_at) { |asset| asset.checkout_json[:checked_out_at] }
+    attribute(:checked_out_version) { |asset| asset.checkout_json[:checked_out_version] }
     attribute(:video_dimensions) { |asset| AssetUrls.video_dimensions(asset) }
 
     with_associations = ->(_asset, params) { params[:associations] != false }

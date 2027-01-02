@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.15.0
+  version: 0.16.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -377,6 +377,151 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+  "/assets/{id}/check_out":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Check out a document
+      tags:
+      - Versions
+      operationId: checkOutAsset
+      description: 'Keeps others from checking in until you check in or release it.
+        Download the file as usual. 409 (code checked_out) when someone else has it;
+        422 (code not_versionable) for files that aren''t documents or design files.
+        To check in, POST /uploads with check_in_asset_id: the filename must be the
+        document''s (422, code filename_mismatch, with expected_filename).'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Asset"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/assets/{id}/release":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Release a checkout without a new version
+      tags:
+      - Versions
+      operationId: releaseAsset
+      description: Your own; admins and owners can release anyone's.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Asset"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/assets/{id}/versions":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    get:
+      summary: List a document's versions
+      tags:
+      - Versions
+      operationId: listAssetVersions
+      description: Newest first. Download an older one with ?version= on GET /assets/{id}/stream
+        or /stream_url.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  versions:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/AssetVersion"
+                required:
+                - versions
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/assets/{id}/versions/{number}":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    - name: number
+      in: path
+      schema:
+        type: integer
+      required: true
+    delete:
+      summary: Delete an older version for good
+      tags:
+      - Versions
+      operationId: deleteAssetVersion
+      description: Admins and owners. 422 (code current_version) for the latest version.
+      responses:
+        '204':
+          description: No Content
+        '401':
+          description: Unauthorized
+  "/assets/{id}/versions/{number}/restore":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    - name: number
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Make an older version the latest again
+      tags:
+      - Versions
+      operationId: restoreAssetVersion
+      description: Adds it as a new version, so nothing is lost. 409 (code checked_out)
+        while someone else has the document checked out.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Asset"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/assets/{id}/stream_url":
     parameters:
     - name: id
@@ -384,6 +529,12 @@ paths:
       schema:
         type: integer
       required: true
+    - name: version
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: An older version of a document
     get:
       summary: Get a short-lived URL that streams the original file
       tags:
@@ -438,6 +589,12 @@ paths:
         schema:
           type: string
         description: Stream token for this asset, from GET /assets/{id}/stream_url
+      - name: version
+        in: query
+        required: false
+        schema:
+          type: integer
+        description: An older version of a document
       - name: Range
         in: header
         required: false
@@ -2337,11 +2494,74 @@ paths:
                       description: One of the sender's collections
                     drop_zone_id:
                       type: integer
+                    check_in_asset_id:
+                      type: integer
+                      description: Makes the file the next version of this document,
+                        instead of an asset
+                    note:
+                      type: string
+                      description: What changed (check-ins only)
+                    base_version:
+                      type: integer
+                      description: 'The version the sender started from: 409 (code
+                        newer_version) when there''s a newer one. Send the latest
+                        version''s number to go on anyway'
                   required:
                   - filename
                   - byte_size
               required:
               - upload
+        required: true
+  "/uploads/same_names":
+    post:
+      summary: Find the documents that have these filenames
+      tags:
+      - Uploads
+      operationId: findDocumentsByFilename
+      description: To ask, before uploading, whether a file is a new version of a
+        document (check_in_asset_id) or a separate one. Case doesn't count. Photos,
+        video and audio are never listed. At most 1000 filenames.
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        filename:
+                          type: string
+                        asset:
+                          "$ref": "#/components/schemas/Asset"
+                      required:
+                      - filename
+                      - asset
+                required:
+                - documents
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filenames:
+                  type: array
+                  items:
+                    type: string
+              required:
+              - filenames
         required: true
   "/uploads/{id}":
     parameters:
@@ -3220,6 +3440,31 @@ components:
           type: string
           nullable: true
           description: image, video, audio, pdf or document
+        download_filename:
+          type: string
+          nullable: true
+          description: What a download should be called; for a document, also the
+            filename a new version must have
+        versionable:
+          type: boolean
+          description: 'A document or design file: it has versions and can be checked
+            out'
+        version:
+          type: integer
+          description: The number of the latest version, which the asset's own file
+            is
+        checked_out_by:
+          type: object
+          additionalProperties: true
+          nullable: true
+        checked_out_at:
+          type: string
+          format: date-time
+          nullable: true
+        checked_out_version:
+          type: integer
+          nullable: true
+          description: The version they took
         video_dimensions:
           type: object
           properties:
@@ -3295,6 +3540,12 @@ components:
       - file_type
       - content_type
       - file_category
+      - download_filename
+      - versionable
+      - version
+      - checked_out_by
+      - checked_out_at
+      - checked_out_version
       - video_dimensions
       - description
       - file_size_formatted
@@ -3373,6 +3624,31 @@ components:
               type: string
               nullable: true
               description: image, video, audio, pdf or document
+            download_filename:
+              type: string
+              nullable: true
+              description: What a download should be called; for a document, also
+                the filename a new version must have
+            versionable:
+              type: boolean
+              description: 'A document or design file: it has versions and can be
+                checked out'
+            version:
+              type: integer
+              description: The number of the latest version, which the asset's own
+                file is
+            checked_out_by:
+              type: object
+              additionalProperties: true
+              nullable: true
+            checked_out_at:
+              type: string
+              format: date-time
+              nullable: true
+            checked_out_version:
+              type: integer
+              nullable: true
+              description: The version they took
             video_dimensions:
               type: object
               properties:
@@ -3426,6 +3702,12 @@ components:
           - file_type
           - content_type
           - file_category
+          - download_filename
+          - versionable
+          - version
+          - checked_out_by
+          - checked_out_at
+          - checked_out_version
           - video_dimensions
           - deleted_at
           - purge_after
@@ -3536,6 +3818,31 @@ components:
               type: string
               nullable: true
               description: image, video, audio, pdf or document
+            download_filename:
+              type: string
+              nullable: true
+              description: What a download should be called; for a document, also
+                the filename a new version must have
+            versionable:
+              type: boolean
+              description: 'A document or design file: it has versions and can be
+                checked out'
+            version:
+              type: integer
+              description: The number of the latest version, which the asset's own
+                file is
+            checked_out_by:
+              type: object
+              additionalProperties: true
+              nullable: true
+            checked_out_at:
+              type: string
+              format: date-time
+              nullable: true
+            checked_out_version:
+              type: integer
+              nullable: true
+              description: The version they took
             video_dimensions:
               type: object
               properties:
@@ -3590,6 +3897,12 @@ components:
           - file_type
           - content_type
           - file_category
+          - download_filename
+          - versionable
+          - version
+          - checked_out_by
+          - checked_out_at
+          - checked_out_version
           - video_dimensions
           - description
           - file_size_formatted
@@ -3692,6 +4005,58 @@ components:
       required:
       - data
       - included
+    AssetVersion:
+      type: object
+      properties:
+        number:
+          type: integer
+        current:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        user:
+          type: object
+          additionalProperties: true
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        restored_from:
+          type: integer
+          nullable: true
+          description: The older version this one brought back
+        filename:
+          type: string
+          nullable: true
+        content_type:
+          type: string
+          nullable: true
+        byte_size:
+          type: integer
+          nullable: true
+        checksum:
+          type: string
+          nullable: true
+        thumbnail_url:
+          type: string
+          nullable: true
+        preview_url:
+          type: string
+          nullable: true
+      required:
+      - number
+      - current
+      - created_at
+      - user
+      - note
+      - restored_from
+      - filename
+      - content_type
+      - byte_size
+      - checksum
+      - thumbnail_url
+      - preview_url
     LineageAsset:
       type: object
       properties:
@@ -4129,10 +4494,21 @@ components:
           type: boolean
           description: 'In the answer to POST /uploads: the library has a file of
             this size, so POST /uploads/{id}/checksum may save sending it'
+        version:
+          type: integer
+          nullable: true
+          description: 'Of a check-in: the document''s version now (with duplicate,
+            the file hadn''t changed). Of a duplicate: the asset''s version that has
+            the file'
         error:
           type: string
           nullable: true
           description: Why it failed
+        error_code:
+          type: string
+          nullable: true
+          description: 'Why a check-in failed: checked_out, newer_version, filename_mismatch,
+            not_versionable, invalid_file or deleted'
         parts:
           type: array
           items:
@@ -4158,7 +4534,9 @@ components:
       - received_bytes
       - asset_id
       - duplicate
+      - version
       - error
+      - error_code
     DropZoneFile:
       type: object
       properties:

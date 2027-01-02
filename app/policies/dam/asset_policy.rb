@@ -35,6 +35,19 @@ module Dam
       user.admin? || user.tenant_owner? || user.dam_writer?
     end
 
+    # Any writer, on anyone's document. Changing or deleting the asset itself stays with update?
+    # and destroy?.
+    def check_out? = tag?
+    def check_in? = tag?
+
+    def release?
+      user.admin? || user.tenant_owner? || record.checked_out_by?(user)
+    end
+
+    def delete_version?
+      user.admin? || user.tenant_owner?
+    end
+
     def download?
       show?
     end

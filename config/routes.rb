@@ -22,10 +22,18 @@ Dam::Engine.routes.draw do
         get :search
         get :recycle_bin
       end
+      member do
+        post :check_out, to: "asset_versions#check_out"
+        post :release, to: "asset_versions#release"
+      end
+      resources :versions, only: [ :index, :destroy ], controller: "asset_versions", param: :number do
+        post :restore, on: :member
+      end
     end
 
     # Uploads in pieces, below the size a proxy such as Cloudflare lets one request carry.
     resources :uploads, only: [ :show, :create, :destroy ] do
+      post :same_names, on: :collection
       member do
         put :piece
         post :checksum

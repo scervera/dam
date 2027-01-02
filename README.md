@@ -35,7 +35,7 @@ bin/rails generate dam:install --tenant-table=tenants --user-table=users
 bin/rails db:migrate
 ```
 
-The generator adds a migration for the DAM's 18 tables (all prefixed `dam_`, e.g. `dam_assets`, `dam_tags`) and `config/initializers/dam.rb`. Then mount the API inside your API scope:
+The generator adds a migration for the DAM's 20 tables (all prefixed `dam_`, e.g. `dam_assets`, `dam_tags`) and `config/initializers/dam.rb`. Then mount the API inside your API scope:
 
 ```ruby
 # config/routes.rb
@@ -286,6 +286,34 @@ Announcing the same `client_id` again lists the `parts` the bucket already has. 
 If the bucket can't start a multipart upload, the upload goes to the server as before.
 
 `DELETE /uploads/:id` cancels. Errors are `{ error, code }`. Pieces are kept in `upload_root`, which the web and job processes must share, also when files are stored in S3. Run `Dam::AssetUploadHousekeepingJob` once a day, for example as a Solid Queue recurring task: it removes uploads nobody finished for three days, and records of finished ones after a week. Give your user model `has_many :asset_uploads, class_name: "Dam::AssetUpload", dependent: :destroy`, so a deleted user's pieces go too.
+
+### Document versions
+
+Documents and design files (`versionable: true`) keep a history. The asset is always the latest version; each older file is a `Dam::AssetVersion` with its own thumbnail and preview. Photos, video and audio have no versions.
+
+1. `POST /assets/:id/check_out` shows everyone who has the document (`checked_out_by`, `checked_out_at`) and keeps others from checking in. Everyone can still download it. Then download the file as usual.
+2. Check the edited file in with an upload in pieces: `POST /uploads` with `check_in_asset_id`, and optionally a `note`. When it's `done`, `version` is the new number and the checkout is released. A file that hasn't changed only releases the checkout (`duplicate: true`), and `POST /uploads/:id/checksum` finds that out without sending it.
+3. `POST /assets/:id/release` gives up a checkout without a new version.
+
+`GET /assets/:id/versions` lists the versions, newest first. Older ones are downloaded with `?version=N` on `/stream` or `/stream_url`. `POST /assets/:id/versions/:number/restore` adds an older file as a new latest version, sharing the stored file. `DELETE /assets/:id/versions/:number` deletes an older one for good.
+
+| | Anyone signed in | Writers | Admins and owners |
+|---|---|---|---|
+| List and download versions | yes | yes | yes |
+| Check out, check in, restore | no | yes, on anyone's document | yes |
+| Release a checkout | no | their own | anyone's |
+| Delete an older version | no | no | yes |
+
+A check-in is refused, before any bytes are sent and again when they have arrived, with a `code`:
+
+- `filename_mismatch` (422, with `expected_filename`): the file must have the document's filename. Case doesn't count, and after a rename both the original filename and the one it's downloaded with are right. A file with another name is a new upload.
+- `checked_out` (409, with `checked_out_by`): someone else has it.
+- `newer_version` (409, with `current_version`): a version was added since `base_version`, or since the sender checked it out. To go on anyway, send the latest number as `base_version`.
+- `not_versionable` (422). When the file has arrived, the upload can also fail with `error_code` `invalid_file` or `deleted`.
+
+To ask about a normal upload whether it is a new version, send the filenames to `POST /uploads/same_names` with `{ filenames }`. It answers with the documents that have them (`{ documents: [{ filename, asset }] }`).
+
+Checking in without checking out first is fine when nobody has the document. Checkouts don't expire. A checked-out document can't be deleted, by admins either, until it's checked in or released; then its whole history goes to the recycle bin with it. A new version gets a new thumbnail, but AI tagging and face detection don't run again.
 
 ### Accepted types
 

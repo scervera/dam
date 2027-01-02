@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -80,10 +80,34 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
     t.string "multipart_upload_id"
     t.jsonb "parts"
     t.boolean "duplicate", default: false, null: false
+    t.boolean "check_in", default: false, null: false
+    t.bigint "check_in_asset_id"
+    t.integer "base_version"
+    t.text "note"
+    t.integer "version"
+    t.string "error_code"
     t.index [ "asset_id" ], name: "index_dam_asset_uploads_on_asset_id"
     t.index [ "status", "updated_at" ], name: "index_dam_asset_uploads_on_status_and_updated_at"
     t.index [ "tenant_id" ], name: "index_dam_asset_uploads_on_tenant_id"
     t.index [ "user_id", "client_id" ], name: "index_dam_asset_uploads_on_user_id_and_client_id", unique: true
+  end
+
+  create_table "dam_asset_versions", force: :cascade do |t|
+    t.bigint "tenant_id", null: false
+    t.bigint "asset_id", null: false
+    t.bigint "user_id"
+    t.integer "number", null: false
+    t.text "note"
+    t.integer "restored_from"
+    t.string "filename"
+    t.string "content_type"
+    t.bigint "byte_size"
+    t.string "checksum"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "asset_id", "number" ], name: "index_dam_asset_versions_on_asset_id_and_number", unique: true
+    t.index [ "tenant_id", "byte_size", "checksum" ], name: "index_dam_asset_versions_on_tenant_id_and_file"
+    t.index [ "user_id" ], name: "index_dam_asset_versions_on_user_id"
   end
 
   create_table "dam_assets", force: :cascade do |t|
@@ -113,7 +137,12 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
     t.bigint "watched_folder_id"
     t.string "file_checksum"
     t.bigint "file_byte_size"
+    t.integer "current_version", default: 1, null: false
+    t.bigint "checked_out_by_id"
+    t.datetime "checked_out_at"
+    t.integer "checked_out_version"
     t.index [ "auto_imported" ], name: "index_dam_assets_on_auto_imported"
+    t.index [ "checked_out_by_id" ], name: "index_dam_assets_on_checked_out_by_id"
     t.index [ "deleted_at" ], name: "index_dam_assets_on_deleted_at"
     t.index [ "import_scan_id" ], name: "index_dam_assets_on_import_scan_id"
     t.index [ "original_path" ], name: "index_dam_assets_on_original_path"
@@ -402,13 +431,18 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
   add_foreign_key "dam_asset_tags", "dam_tags", column: "tag_id"
   add_foreign_key "dam_asset_tags", "tenants"
   add_foreign_key "dam_asset_uploads", "dam_assets", column: "asset_id", on_delete: :nullify
+  add_foreign_key "dam_asset_uploads", "dam_assets", column: "check_in_asset_id", on_delete: :nullify
   add_foreign_key "dam_asset_uploads", "tenants", on_delete: :cascade
   add_foreign_key "dam_asset_uploads", "users", on_delete: :cascade
+  add_foreign_key "dam_asset_versions", "dam_assets", column: "asset_id"
+  add_foreign_key "dam_asset_versions", "tenants"
+  add_foreign_key "dam_asset_versions", "users", on_delete: :nullify
   add_foreign_key "dam_assets", "dam_assets", column: "parent_asset_id", on_delete: :nullify
   add_foreign_key "dam_assets", "dam_folder_scans", column: "import_scan_id"
   add_foreign_key "dam_assets", "dam_watched_folders", column: "watched_folder_id"
   add_foreign_key "dam_assets", "tenants"
   add_foreign_key "dam_assets", "users"
+  add_foreign_key "dam_assets", "users", column: "checked_out_by_id", on_delete: :nullify
   add_foreign_key "dam_collection_assets", "dam_assets", column: "asset_id"
   add_foreign_key "dam_collection_assets", "dam_collections", column: "collection_id"
   add_foreign_key "dam_collection_assets", "tenants"

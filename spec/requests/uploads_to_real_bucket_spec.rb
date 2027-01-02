@@ -72,4 +72,28 @@ RSpec.describe "Uploads straight to a real bucket", :s3_storage do
     expect(upload.status).to eq("failed")
     expect(in_bucket?(upload.storage_key)).to be(false)
   end
+
+  it "checks a new version of a document in, and removes a file that can't be" do
+    Dam.current_tenant = tenant
+    document = Dam::Asset.new(name: "Brochure.pdf", tenant: tenant, user: writer)
+    document.file.attach(io: StringIO.new(DesignFiles.pdf), filename: "Brochure.pdf", content_type: "application/pdf")
+    document.save!
+    second = "#{DesignFiles.pdf}% second"
+
+    check_in = { filename: "Brochure.pdf", byte_size: second.bytesize, check_in_asset_id: document.id }
+    announce(**check_in)
+    expect(json["destination"]).to eq("bucket")
+    upload = finish(json["id"], send_part(json["id"], second))
+    expect(upload).to have_attributes(status: "done", version: 2, asset_id: document.id)
+    expect(Dam::Asset.find(document.id).file.download).to eq(second.b)
+    expect(Dam::AssetVersion.find_by!(number: 1).file.download).to eq(DesignFiles.pdf.b)
+
+    announce(**check_in)
+    late = json["id"]
+    etag = send_part(late, second)
+    Dam::DocumentVersions.check_out(Dam::Asset.find(document.id), create_user(tenant))
+    upload = finish(late, etag)
+    expect(upload).to have_attributes(status: "failed", error_code: "checked_out")
+    expect(in_bucket?(upload.storage_key)).to be(false)
+  end
 end

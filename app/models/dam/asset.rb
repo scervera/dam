@@ -52,6 +52,10 @@ module Dam
     has_many :collection_assets, class_name: "Dam::CollectionAsset", dependent: :destroy
     has_many :face_detections, class_name: "Dam::FaceDetection", dependent: :destroy
 
+    # Older files of a document, and who added each version (see Dam::DocumentVersions).
+    has_many :versions, class_name: "Dam::AssetVersion", inverse_of: :asset, dependent: :destroy
+    belongs_to :checked_out_by, class_name: Dam.user_class_name, optional: true
+
     # DropZone relationships
     has_many :drop_zone_files, class_name: "Dam::DropZoneFile", dependent: :destroy
     has_many :drop_zones, through: :drop_zone_files, class_name: "Dam::DropZone"
@@ -77,6 +81,7 @@ module Dam
     after_create_commit :enqueue_face_detection
     after_create_commit :announce_created
     after_update_commit :announce_updated
+    after_update_commit :enqueue_new_version, if: :saved_change_to_current_version?
     after_destroy_commit :announce_deleted
 
     # Safari bug fix: Override filename if it matches Safari's tempImage pattern
@@ -379,6 +384,49 @@ module Dam
       image? && !design_file?
     end
 
+    # Documents and design files have versions and can be checked out; photos, video and audio can't.
+    def versionable?
+      file.attached? && (document? || pdf? || design_file?)
+    end
+
+    def checked_out? = checked_out_by_id.present?
+
+    def checked_out_by?(user) = checked_out? && checked_out_by_id == user&.id
+
+    # For API clients: who has the document checked out, since when and which version.
+    def checkout_json
+      return { checked_out_by: nil, checked_out_at: nil, checked_out_version: nil } unless checked_out?
+
+      { checked_out_by: checked_out_by && Dam.config.serialize_user.call(checked_out_by),
+        checked_out_at: checked_out_at, checked_out_version: checked_out_version }
+    end
+
+    # The name downloads get: the asset's, with the file's extension if a document's name lost it.
+    def download_filename
+      return name unless versionable?
+
+      extension = File.extname(filename)
+      File.extname(name).casecmp?(extension) ? name : "#{name}#{extension}"
+    end
+
+    # Whether a file with this name is this document: the name it was uploaded with, or the one
+    # it's downloaded with after a rename. Case doesn't count, nor how accents are encoded (macOS
+    # and Windows differ).
+    def filename_matches?(other)
+      [ filename, download_filename ].any? { |mine| Dam::Asset.filename_key(mine) == Dam::Asset.filename_key(other) }
+    end
+
+    def self.filename_key(value) = value.to_s.scrub.unicode_normalize(:nfc).downcase(:fold)
+
+    def enqueue_new_version
+      Dam::NewVersionJob.perform_later(id, current_version)
+    rescue StandardError => e
+      Rails.logger.error "Failed to enqueue the new version of asset #{id}: #{e.message}"
+    end
+
+    # Dimensions and details from an image's file (Photoshop and Pixelmator files have versions).
+    def read_image_details = extract_exif_data_if_needed
+
     def auto_imported?
       auto_imported == true
     end
@@ -568,9 +616,11 @@ module Dam
       processed_thumbnail = process_derivative(source_path, 200, format)
       processed_preview = process_derivative(source_path, 1920, format)
 
-      { thumbnail => [ "thumb", processed_thumbnail ], preview => [ "preview", processed_preview ] }.each do |attachment, (prefix, processed)|
+      # Stored first and attached afterwards: inside while_current's transaction, attaching a file
+      # would store it only once that ends.
+      pictures = { thumbnail: [ "thumb", processed_thumbnail ], preview: [ "preview", processed_preview ] }.transform_values do |prefix, processed|
         File.open(processed.path) do |io|
-          attachment.attach(
+          ActiveStorage::Blob.create_and_upload!(
             io: io,
             filename: "#{prefix}_#{file.filename.base}.#{format[:extension]}",
             content_type: format[:content_type],
@@ -578,6 +628,9 @@ module Dam
           )
         end
       end
+      attached = while_current { pictures.each { |name, blob| public_send(name).attach(blob) } }
+      pictures.each_value(&:purge) unless attached
+      return false unless attached
 
       Rails.logger.info "Generated #{format[:extension]} thumbnail and preview for asset #{id}"
       true
@@ -589,6 +642,19 @@ module Dam
       picture&.unlink
       processed_thumbnail&.unlink if processed_thumbnail.respond_to?(:unlink)
       processed_preview&.unlink if processed_preview.respond_to?(:unlink)
+    end
+
+    # Runs the block unless a new version arrived since this asset was loaded: a picture of the
+    # old file mustn't end up on the new one. The version can't change while it runs.
+    def while_current
+      return yield unless versionable?
+
+      version = current_version
+      blob_id = file.blob.id
+      self.class.transaction do
+        latest = self.class.lock.find(id)
+        yield if latest.current_version == version && latest.file.blob&.id == blob_id
+      end
     end
 
     def process_derivative(path, size, format)

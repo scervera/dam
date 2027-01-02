@@ -94,8 +94,72 @@ RSpec.describe "DAM API" do
     end
   end
 
+  # --- Document versions
+  let(:a_document) do
+    Dam.current_tenant = tenant
+    asset = Dam::Asset.new(name: "Brochure.pdf", tenant: tenant, user: user)
+    asset.file.attach(io: StringIO.new(DesignFiles.pdf), filename: "Brochure.pdf", content_type: "application/pdf")
+    asset.tap(&:save!)
+  end
+  let(:a_changed_document) do
+    blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new("#{DesignFiles.pdf}% 2"), filename: "Brochure.pdf")
+    Dam::DocumentVersions.check_in(a_document, blob, user: user, filename: "Brochure.pdf", note: "New prices")
+    a_document
+  end
+
+  path "/assets/{id}/check_out" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_document.id }
+    endpoint :post, "Check out a document", id: "checkOutAsset", tag: "Versions", returns: ref(:Asset),
+             about: "Keeps others from checking in until you check in or release it. Download the file as usual. 409 (code checked_out) " \
+                    "when someone else has it; 422 (code not_versionable) for files that aren't documents or design files. To check in, " \
+                    "POST /uploads with check_in_asset_id: the filename must be the document's (422, code filename_mismatch, with expected_filename)."
+  end
+
+  path "/assets/{id}/release" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_document.tap { Dam::DocumentVersions.check_out(_1, user) }.id }
+    endpoint :post, "Release a checkout without a new version", id: "releaseAsset", tag: "Versions", returns: ref(:Asset),
+             about: "Your own; admins and owners can release anyone's."
+  end
+
+  path "/assets/{id}/versions" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { a_changed_document.id }
+    endpoint :get, "List a document's versions", id: "listAssetVersions", tag: "Versions", returns: object({ versions: list(ref(:AssetVersion)) }),
+             about: "Newest first. Download an older one with ?version= on GET /assets/{id}/stream or /stream_url."
+  end
+
+  path "/assets/{id}/versions/{number}" do
+    parameter name: :id, in: :path, schema: integer
+    parameter name: :number, in: :path, schema: integer
+    let(:id) { a_changed_document.id }
+    let(:number) { 1 }
+    delete "Delete an older version for good" do
+      tags "Versions"
+      operationId "deleteAssetVersion"
+      description "Admins and owners. 422 (code current_version) for the latest version."
+      response("204", "No Content") { run_test! }
+      response "401", "Unauthorized" do
+        schema ref(:Error)
+        let(:Authorization) { "" }
+        run_test!
+      end
+    end
+  end
+
+  path "/assets/{id}/versions/{number}/restore" do
+    parameter name: :id, in: :path, schema: integer
+    parameter name: :number, in: :path, schema: integer
+    let(:id) { a_changed_document.id }
+    let(:number) { 1 }
+    endpoint :post, "Make an older version the latest again", id: "restoreAssetVersion", tag: "Versions", returns: ref(:Asset),
+             about: "Adds it as a new version, so nothing is lost. 409 (code checked_out) while someone else has the document checked out."
+  end
+
   path "/assets/{id}/stream_url" do
     parameter name: :id, in: :path, schema: integer
+    parameter name: :version, in: :query, required: false, schema: integer, description: "An older version of a document"
     let(:id) { an_asset.id }
     endpoint :get, "Get a short-lived URL that streams the original file", id: "getAssetStreamUrl", tag: "Assets",
              about: "For <video> and <audio> elements, which can't send an Authorization header. The URL is either " \
@@ -118,6 +182,7 @@ RSpec.describe "DAM API" do
       produces "application/octet-stream"
       parameter name: :st, in: :query, required: false, schema: string,
                 description: "Stream token for this asset, from GET /assets/{id}/stream_url"
+      parameter name: :version, in: :query, required: false, schema: integer, description: "An older version of a document"
       parameter name: :Range, in: :header, required: false, schema: string
       parameter name: :"If-Range", in: :header, required: false, schema: string
 
@@ -469,7 +534,10 @@ RSpec.describe "DAM API" do
     { filename: string, byte_size: integer, content_type: text[string, "What the sender says it is; the contents decide"],
       client_id: text[string, "Chosen by the sender: announcing the same file again resumes it"],
       name: string, description: string, tag_names: list(string), image_width: integer, image_height: integer,
-      collection_id: text[integer, "One of the sender's collections"], drop_zone_id: integer }, optional: []
+      collection_id: text[integer, "One of the sender's collections"], drop_zone_id: integer,
+      check_in_asset_id: text[integer, "Makes the file the next version of this document, instead of an asset"],
+      note: text[string, "What changed (check-ins only)"],
+      base_version: text[integer, "The version the sender started from: 409 (code newer_version) when there's a newer one. Send the latest version's number to go on anyway"] }, optional: []
   ).merge(required: %w[filename byte_size]) })
   let(:an_upload) { Dam::AssetUpload.create!(tenant: tenant, user: user, filename: "up.png", byte_size: DamSpecHelpers::PNG.bytesize) }
   around do |example|
@@ -487,6 +555,17 @@ RSpec.describe "DAM API" do
              about: "Checks permission, the size limit and free space (507, code no_space) before any bytes are sent. " \
                     "Errors are { error, code }." do
       let(:body) { { upload: { filename: "up.png", byte_size: 68 } } }
+    end
+  end
+
+  path "/uploads/same_names" do
+    before { a_document }
+    endpoint :post, "Find the documents that have these filenames", id: "findDocumentsByFilename", tag: "Uploads",
+             returns: object({ documents: list(object({ filename: string, asset: ref(:Asset) })) }),
+             takes: object({ filenames: list(string) }),
+             about: "To ask, before uploading, whether a file is a new version of a document (check_in_asset_id) or a separate one. " \
+                    "Case doesn't count. Photos, video and audio are never listed. At most 1000 filenames." do
+      let(:body) { { filenames: [ a_document.filename ] } }
     end
   end
 

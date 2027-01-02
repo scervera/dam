@@ -174,6 +174,10 @@ module Dam::Api
 
       def update
         authorize @asset
+        if asset_params.key?(:file) && @asset.versionable?
+          render_error("Check in a new version instead: POST /uploads with check_in_asset_id", :unprocessable_entity)
+          return
+        end
         if @asset.update(asset_params)
           render_success(normalize_file_metadata!(Dam::AssetSerializer.flat(@asset), @asset))
         else
@@ -187,8 +191,21 @@ module Dam::Api
           return
         end
 
-        if Dam.config.soft_delete_enabled.call
-          @asset.soft_delete!
+        # Its checkout is released first, so nobody's work in progress loses its document.
+        soft_delete = Dam.config.soft_delete_enabled.call
+        checked_out = @asset.with_lock do
+          next true if @asset.checked_out?
+
+          @asset.soft_delete! if soft_delete
+          false
+        end
+        if checked_out
+          render json: { error: "This document is checked out. Check it in or release it before deleting it.",
+                         code: :checked_out, **@asset.checkout_json }, status: :conflict
+          return
+        end
+
+        if soft_delete
           Dam::PurgeAssetJob.set(wait_until: @asset.purge_after).perform_later(@asset.id) if @asset.purge_after.present?
           render_success({ message: "Asset moved to recycle bin", purge_after: @asset.purge_after })
           return
@@ -502,22 +519,25 @@ module Dam::Api
       # presigned storage URL or /assets/:id/stream?st=<stream token>; never the login token.
       def stream_url
         authorize @asset, :download?
-        return render_error("File not attached", :not_found) unless @asset.file.attached?
+        version = requested_version
+        return render_error("Version not found", :not_found) if version == :missing
+        return render_error("File not attached", :not_found) unless (version || @asset).file.attached?
 
         response.cache_control.replace(private: true, no_store: true)
-        result = Dam::AssetUrls.stream_url_for(@asset, current_user)
+        result = Dam::AssetUrls.stream_url_for(@asset, current_user, version: version)
         render_success(result.merge(expires_at: result[:expires_at].iso8601))
       end
 
       def stream
         authorize @asset, :download?
 
-        unless @asset.file.attached?
-          render_error("File not attached", :not_found)
-          return
-        end
+        version = requested_version
+        return render_error("Version not found", :not_found) if version == :missing
 
-        blob = @asset.file.blob
+        streamed = version || @asset
+        return render_error("File not attached", :not_found) unless streamed.file.attached?
+
+        blob = streamed.file.blob
         etag = %("#{Digest::SHA256.hexdigest("#{blob.id}:#{blob.checksum}")[0, 32]}")
         range = requested_byte_range(blob, etag)
 
@@ -541,7 +561,7 @@ module Dam::Api
         response.headers["Content-Length"] = (range ? range.size : blob.byte_size).to_s
         inline = blob.content_type.to_s.start_with?("video/", "audio/")
         send_file_headers!(type: blob.content_type || "application/octet-stream",
-                           disposition: inline ? "inline" : "attachment", filename: @asset.name)
+                           disposition: inline ? "inline" : "attachment", filename: streamed.download_filename)
         self.response_body = body
       rescue Pundit::NotAuthorizedError
         raise
@@ -579,6 +599,13 @@ module Dam::Api
 
       DESIGN_FILE_MESSAGE = "Photoshop and Pixelmator files can't be edited or watermarked here. Export a JPEG or PNG first.".freeze
       private_constant :DESIGN_FILE_MESSAGE
+
+      # The older version that ?version= asks for, nil for the asset's own file, or :missing.
+      def requested_version
+        return if params[:version].blank? || params[:version].to_i == @asset.current_version
+
+        @asset.versions.find_by(number: params[:version]) || :missing
+      end
 
       STREAM_CHUNK_SIZE = 5.megabytes
       private_constant :STREAM_CHUNK_SIZE
@@ -665,6 +692,7 @@ module Dam::Api
         # Preload tags in a separate query so tag filter joins do not limit association tags.
         assets = assets.preload(
           :tags,
+          :checked_out_by,
           file_attachment: :blob,
           thumbnail_attachment: :blob,
           preview_attachment: :blob

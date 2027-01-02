@@ -15,36 +15,47 @@ module Dam
       #                                          answer says checksum_wanted; sending the file works too
       #   POST   uploads/:id/finish           -> 202 ({ parts: [{ part_number, etag }] } for the bucket);
       #                                          the asset is created in the background
+      #                                          With check_in_asset_id in the announcement, the file
+      #                                          becomes that document's next version (version in the answer)
+      #   POST   uploads/same_names { filenames } -> the documents that have them, to ask first whether
+      #                                          a file is a new version (check_in_asset_id)
       #   GET    uploads/:id                  -> status: receiving, finishing, done (asset_id) or failed (error)
       #   DELETE uploads/:id                  cancels
       #
       # Announcing the same client_id again returns the same upload, with received_bytes to
       # resume from. Errors are { error, code, ... }. POST /assets still takes a whole file.
       class UploadsController < BaseController
-        before_action :load_upload, except: :create
+        # Filenames in one question to same_names.
+        MAX_NAMES = 1000
+
+        before_action :load_upload, except: %i[create same_names]
 
         def show = render_upload(@upload)
 
         def create
           attrs = upload_params
+          return check_in(attrs) if attrs[:check_in_asset_id].present?
+
           drop_zone = attrs[:drop_zone_id].presence && tenant_scope(Dam::DropZone).find(attrs[:drop_zone_id])
           collection = attrs[:collection_id].presence &&
                        tenant_scope(Dam::Collection.where(user: current_user)).find(attrs[:collection_id])
           bucket = Dam::Bucket.for_uploads
           return if refused?(attrs, drop_zone, to_bucket: bucket.present?)
 
-          current_user.with_lock do
-            existing = attrs[:client_id].presence && uploads.find_by(client_id: attrs[:client_id])
-            # A finished or failed file sent again is a new upload.
-            existing = existing.destroy! && nil if existing&.done? || existing&.failed?
-            next render_announced(existing) if existing
+          announce(attrs.except(:note, :base_version).merge(drop_zone_id: drop_zone&.id, collection_id: collection&.id), bucket)
+        end
 
-            upload = uploads.new(attrs.merge(drop_zone_id: drop_zone&.id, collection_id: collection&.id))
-            next render_code(:invalid, upload.errors.full_messages.to_sentence, :unprocessable_content) unless upload.save
+        # Which documents have these filenames: { documents: [{ filename, asset }] }, several for one
+        # filename when the library has them. Photos, video and audio never count.
+        def same_names
+          authorize Dam::Asset.new(tenant: Dam.current_tenant, user: current_user), :check_in?
+          names = Array(params.require(:filenames)).map { |name| Dam::AssetUpload.normalize_value_for(:filename, name) }
+          return render_code(:too_many, "Ask about at most #{MAX_NAMES} filenames at once.", :unprocessable_content) if names.size > MAX_NAMES
 
-            upload.start_in_bucket!(bucket) if bucket
-            render_announced(upload, :created)
-          end
+          found = Dam::DocumentVersions.with_filenames(policy_scope(tenant_scope(Dam::Asset)), names)
+          render json: { documents: found.flat_map do |filename, assets|
+            assets.map { |asset| { filename: filename, asset: Dam::AssetSerializer.flat(asset) } }
+          end }
         end
 
         def piece
@@ -109,6 +120,40 @@ module Dam
 
         private
 
+        # Announces a new version of a document. The document's own rules apply, not the library's.
+        def check_in(attrs)
+          document = policy_scope(tenant_scope(Dam::Asset)).find(attrs[:check_in_asset_id])
+          authorize document, :check_in?
+          # A file with the same name is taken for the same type, unless its contents say otherwise.
+          attrs = attrs.slice(:client_id, :filename, :byte_size, :check_in_asset_id, :note, :base_version)
+                       .merge(content_type: document.content_type)
+          filename = Dam::AssetUpload.normalize_value_for(:filename, attrs[:filename])
+          Dam::DocumentVersions.check!(document, current_user, filename: filename, base_version: attrs[:base_version].presence&.to_i)
+          bucket = Dam::Bucket.for_uploads
+          return if no_space?(attrs, to_bucket: bucket.present?)
+
+          announce(attrs.merge(check_in: true), bucket)
+        rescue Dam::DocumentVersions::Refused => e
+          render_code(e.code, e.message, AssetVersionsController.status_for(e), **e.extra)
+        end
+
+        def announce(attrs, bucket)
+          current_user.with_lock do
+            existing = attrs[:client_id].presence && uploads.find_by(client_id: attrs[:client_id])
+            # A finished or failed file sent again is a new upload.
+            existing = existing.destroy! && nil if existing&.done? || existing&.failed?
+            # Going on with a check-in: what was said about it this time counts.
+            existing.update!(attrs.slice(:note, :base_version)) if existing&.check_in? && existing.receiving?
+            next render_announced(existing) if existing
+
+            upload = uploads.new(attrs)
+            next render_code(:invalid, upload.errors.full_messages.to_sentence, :unprocessable_content) unless upload.save
+
+            upload.start_in_bucket!(bucket) if bucket
+            render_announced(upload, :created)
+          end
+        end
+
         # The sender says which parts it sent; the bucket checks them when the job joins them.
         def finish_bucket
           if @upload.receiving?
@@ -130,7 +175,8 @@ module Dam
 
         def upload_params
           params.require(:upload).permit(:client_id, :filename, :byte_size, :content_type, :name, :description,
-                                         :image_width, :image_height, :collection_id, :drop_zone_id, tag_names: [])
+                                         :image_width, :image_height, :collection_id, :drop_zone_id,
+                                         :check_in_asset_id, :note, :base_version, tag_names: [])
         end
 
         # The same checks as a whole-file upload, before any bytes are sent. Renders the reason
@@ -149,12 +195,14 @@ module Dam
           # right to tag, wherever the file goes.
           authorize probe, :tag? if Array(attrs[:tag_names]).any?(&:present?)
 
-          # A file that goes straight to the bucket takes no room here.
-          unless to_bucket || room_for?(attrs[:byte_size].to_i)
-            return render_code(:no_space, "The server doesn't have enough free space for this file.", :insufficient_storage)
-          end
+          no_space?(attrs, to_bucket: to_bucket)
+        end
 
-          false
+        # A file that goes straight to the bucket takes no room here.
+        def no_space?(attrs, to_bucket:)
+          return false if to_bucket || room_for?(attrs[:byte_size].to_i)
+
+          render_code(:no_space, "The server doesn't have enough free space for this file.", :insufficient_storage)
         end
 
         # Room for this file and for what the other unfinished uploads to this server still
@@ -167,9 +215,15 @@ module Dam
           free.nil? || free >= needed
         end
 
-        # checksum_wanted: the library has a file of this size, so it may have this one.
+        # checksum_wanted: the library has a file of this size, so it may have this one. For a new
+        # version, only the document's latest file matters.
         def render_announced(upload, status = :ok)
-          wanted = upload.receiving? && Dam::Deduplication.size_known?(tenant_id: upload.tenant_id, byte_size: upload.byte_size)
+          wanted = upload.receiving? &&
+                   if upload.check_in?
+                     upload.check_in_asset&.file_byte_size == upload.byte_size
+                   else
+                     Dam::Deduplication.size_known?(tenant_id: upload.tenant_id, byte_size: upload.byte_size)
+                   end
           render json: upload.as_api_json.merge(checksum_wanted: wanted), status: status
         end
 
