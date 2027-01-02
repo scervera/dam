@@ -4,9 +4,11 @@ module Dam
   # gives back the asset that already has the file instead of storing it again.
   #
   # Two files are the same when their checksum (the base64 MD5 Active Storage keeps) and size
-  # are, whatever their names. Image edits are saved directly: making one is a choice.
+  # are, whatever their names. A document's older versions count too. Image edits and new
+  # versions (Dam::DocumentVersions) are saved directly: making one is a choice.
   module Deduplication
-    Result = Struct.new(:asset, :duplicate, :restored, keyword_init: true) do
+    # version: for a duplicate, the number of the asset's version that has the file.
+    Result = Struct.new(:asset, :duplicate, :restored, :version, keyword_init: true) do
       def duplicate? = duplicate
       def restored? = restored
     end
@@ -30,27 +32,42 @@ module Dam
           restored = existing ? absorb(existing, tag_names: asset.pending_tag_names) : false
           asset.save! unless existing
           yield(existing || asset) if block_given?
-          Result.new(asset: existing || asset, duplicate: existing.present?, restored: restored)
+          version = version_with(existing, checksum: blob.checksum, byte_size: blob.byte_size) if existing
+          Result.new(asset: existing || asset, duplicate: existing.present?, restored: restored, version: version)
         end
       end
     end
 
-    # The oldest asset with this file: one in the library, or else (with_deleted) one in the
-    # recycle bin that isn't about to be purged. An asset whose file is missing from storage
-    # doesn't count, so sending the file again works.
+    # The oldest asset with this file, or else one with it as an older version: in the library,
+    # or else (with_deleted) in the recycle bin and not about to be purged. A file that is
+    # missing from storage doesn't count, so sending it again works.
     def match(tenant_id:, checksum:, byte_size:, with_deleted: true)
       return if checksum.blank?
 
-      same = Dam::Asset.where(tenant_id: tenant_id, file_checksum: checksum, file_byte_size: byte_size).order(:id)
-      same.not_deleted.find { |asset| stored?(asset) } ||
-        (with_deleted && same.deleted.where("purge_after IS NULL OR purge_after > ?", Time.current).find { |asset| stored?(asset) }) ||
+      file = { tenant_id: tenant_id, checksum: checksum, byte_size: byte_size }
+      find_in(Dam::Asset.not_deleted, **file) ||
+        (with_deleted && find_in(Dam::Asset.deleted.where("purge_after IS NULL OR purge_after > ?", Time.current), **file)) ||
         nil
+    end
+
+    def find_in(assets, tenant_id:, checksum:, byte_size:)
+      assets.where(tenant_id: tenant_id, file_checksum: checksum, file_byte_size: byte_size).order(:id).find { |asset| stored?(asset) } ||
+        Dam::AssetVersion.where(tenant_id: tenant_id, checksum: checksum, byte_size: byte_size, asset_id: assets.select(:id))
+                         .order(:id).find { |version| stored?(version) }&.asset
+    end
+
+    # The number of asset's version with this file: the latest, or else the newest that has it.
+    def version_with(asset, checksum:, byte_size:)
+      return asset.current_version if Dam::DocumentVersions.same_file?(asset, checksum, byte_size)
+
+      asset.versions.where(checksum: checksum, byte_size: byte_size).maximum(:number)
     end
 
     # Whether the library has a file of this size: if not, a new one can't be a duplicate, and
     # its checksum needn't be worked out.
     def size_known?(tenant_id:, byte_size:)
-      Dam::Asset.not_deleted.where(tenant_id: tenant_id, file_byte_size: byte_size).where.not(file_checksum: nil).exists?
+      Dam::Asset.not_deleted.where(tenant_id: tenant_id, file_byte_size: byte_size).where.not(file_checksum: nil).exists? ||
+        Dam::AssetVersion.where(tenant_id: tenant_id, byte_size: byte_size).where.not(checksum: nil).exists?
     end
 
     # Gives an asset what a second copy of its file came with. Returns whether that took it out
@@ -62,8 +79,9 @@ module Dam
       restored
     end
 
-    def stored?(asset)
-      blob = asset.file.blob
+    # record: an asset or a version. The latest version's file is with the asset.
+    def stored?(record)
+      blob = record.file.blob
       blob.present? && blob.service.exist?(blob.key)
     end
 
@@ -85,6 +103,6 @@ module Dam
         connection.execute("SELECT pg_advisory_unlock(hashtextextended(#{key}, 0))")
       end
     end
-    private_class_method :one_at_a_time
+    private_class_method :one_at_a_time, :find_in
   end
 end

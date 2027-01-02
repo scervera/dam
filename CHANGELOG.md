@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.16.0
+
+### Added
+- **Documents have versions.** Documents and design files (PDF, Office, iWork, InDesign, Illustrator, Photoshop and so on) can be checked out, edited and checked in as the next version. The asset stays the same one, with its tags, collections and links; its file is the latest version's, and older files are in the new `dam_asset_versions`. See "Document versions" in the README.
+- `POST /assets/:id/check_out` and `/release`, `GET /assets/:id/versions`, `POST /assets/:id/versions/:number/restore` and `DELETE /assets/:id/versions/:number`. `GET /assets/:id/stream` and `/stream_url` take `?version=`.
+- `POST /uploads` with `check_in_asset_id` (and optionally `note` and `base_version`) checks a file in. Uploads have `version` and `error_code`.
+- Assets have `versionable`, `version`, `checked_out_by`, `checked_out_at` and `checked_out_version`, in lists too.
+- A network drop becomes the next version when its uploader has the document with that filename checked out, with a new notification type, `document_checked_in`.
+- `Dam::DocumentVersions`, for hosts that do the same in Ruby, and `Dam::AssetPolicy#check_out?`, `check_in?`, `release?` and `delete_version?`.
+
+### Changed
+- `DELETE /assets/:id` answers 409 (`code: "checked_out"`) while the document is checked out, for admins too: it has to be checked in or released first.
+- `PATCH /assets/:id` no longer takes a new `file` for a document (422).
+- An upload of a file that is an older version of a document ends with that document (`duplicate: true`, with the `version` that has it).
+- A document whose name has lost its file's extension is downloaded with it.
+
+### Upgrading
+Add a migration, with your tenants and users tables if they have other names:
+
+```ruby
+class AddVersionsToDam < ActiveRecord::Migration[8.1]
+  def change
+    create_table :dam_asset_versions do |t|
+      t.references :tenant, null: false, index: false, foreign_key: true
+      t.references :asset, null: false, index: false, foreign_key: { to_table: :dam_assets }
+      t.references :user, foreign_key: { on_delete: :nullify }
+      t.integer :number, null: false
+      t.text :note
+      t.integer :restored_from
+      t.string :filename
+      t.string :content_type
+      t.bigint :byte_size
+      t.string :checksum
+      t.timestamps
+      t.index [ :asset_id, :number ], unique: true
+      t.index [ :tenant_id, :byte_size, :checksum ], name: "index_dam_asset_versions_on_tenant_id_and_file"
+    end
+
+    change_table :dam_assets do |t|
+      t.integer :current_version, default: 1, null: false
+      t.references :checked_out_by, foreign_key: { to_table: :users, on_delete: :nullify }
+      t.datetime :checked_out_at
+      t.integer :checked_out_version
+    end
+
+    change_table :dam_asset_uploads do |t|
+      t.boolean :check_in, default: false, null: false
+      t.references :check_in_asset, index: false, foreign_key: { to_table: :dam_assets, on_delete: :nullify }
+      t.integer :base_version
+      t.text :note
+      t.integer :version
+      t.string :error_code
+    end
+  end
+end
+```
+
 ## 0.15.0
 
 ### Added

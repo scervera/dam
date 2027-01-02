@@ -8,6 +8,8 @@ module Dam
   # and its type; the asset then uses the object in place.
   #
   # A file the library already has isn't stored again: the upload ends with that asset.
+  #
+  # With check_in, the file becomes the next version of a document instead of an asset.
   class AssetUploadJob < ApplicationJob
     queue_as { Dam.config.queue_name(:default) }
 
@@ -20,7 +22,7 @@ module Dam
 
       Dam.current_tenant = upload.tenant
       Dam.current_user = upload.user
-      add_to_library(upload)
+      upload.check_in? ? check_in(upload) : add_to_library(upload)
     rescue StandardError => e
       raise if upload.nil?
 
@@ -32,6 +34,37 @@ module Dam
     end
 
     private
+
+    # The rules were checked when the file was announced; they may have changed since. They're
+    # checked before the file is stored, and again under the document's lock.
+    def check_in(upload)
+      document = upload.check_in_asset or return upload.fail!("The document was deleted.", code: :deleted)
+      details = { filename: upload.filename, base_version: upload.base_version }
+      Dam::DocumentVersions.check!(document, upload.user, **details)
+
+      blob = upload.bucket? ? blob_from_bucket(upload) : blob_from_pieces(upload)
+      return unless blob
+
+      begin
+        result = Dam::DocumentVersions.check_in(document, blob, user: upload.user, note: upload.note, **details)
+      ensure
+        blob.purge unless result && !result.unchanged?
+      end
+      upload.checked_in!(result)
+      upload.pieces.delete unless upload.bucket?
+    rescue Dam::DocumentVersions::Refused => e
+      upload.fail!(e.message, code: e.code)
+    end
+
+    # Stores the file that arrived in pieces; nil after failing the upload.
+    def blob_from_pieces(upload)
+      upload.pieces.path.open("rb") do |io|
+        type = Marcel::MimeType.for(io, name: upload.filename, declared_type: upload.content_type.presence)
+        next upload.fail!(Dam::FileContents::MESSAGE, code: :invalid_file) && nil if Dam::FileContents.mismatch?(io, type)
+
+        ActiveStorage::Blob.create_and_upload!(io: io, filename: upload.filename, content_type: type, identify: false)
+      end
+    end
 
     def add_to_library(upload)
       return upload.fail!("The drop zone was deleted.") if upload.drop_zone_id && !upload.drop_zone
@@ -56,7 +89,7 @@ module Dam
       end
       return unless added
 
-      upload.done!(added.asset, duplicate: added.duplicate?)
+      upload.done!(added.asset, duplicate: added.duplicate?, version: added.version)
       upload.pieces.delete unless upload.bucket?
     end
 

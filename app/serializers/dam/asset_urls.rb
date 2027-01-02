@@ -39,18 +39,21 @@ module Dam
     end
 
     # A short-lived URL that lets user stream the asset's file without a login token:
-    # { url:, expires_at: }. See Dam::Configuration#stream_url_strategy.
-    def stream_url_for(asset, user)
+    # { url:, expires_at: }. See Dam::Configuration#stream_url_strategy. version: an older
+    # Dam::AssetVersion, to stream its file instead.
+    def stream_url_for(asset, user, version: nil)
       strategy = Dam.config.stream_url_strategy.to_sym
-      blob = asset.file.blob
+      blob = (version || asset).file.blob
+      filename = (version || asset).download_filename
       if strategy == :storage || (strategy == :auto && presignable?(blob))
-        presigned = presigned_url(asset, blob, fallible: strategy == :auto)
+        presigned = presigned_url(asset, blob, filename: filename, fallible: strategy == :auto)
         return presigned if presigned
       end
 
       expires_in = Dam.config.stream_token_ttl
       token = Dam::StreamToken.generate(asset: asset, user: user, expires_in: expires_in)
-      { url: "#{download_url(asset)}?st=#{token}", expires_at: expires_in.from_now }
+      query = { version: version&.number, st: token }.compact.to_query
+      { url: "#{download_url(asset)}?#{query}", expires_at: expires_in.from_now }
     end
 
     # Disk can't presign: its URLs go through the app and need request URL options.
@@ -66,10 +69,10 @@ module Dam
       defined?(ActiveStorage::Service::DiskService) ? service.is_a?(ActiveStorage::Service::DiskService) : false
     end
 
-    def presigned_url(asset, blob, fallible:)
+    def presigned_url(asset, blob, filename:, fallible:)
       expires_in = Dam.config.stream_url_ttl
       url = blob.url(expires_in: expires_in, disposition: stream_disposition(blob),
-                     filename: ActiveStorage::Filename.new(asset.name.presence || blob.filename.to_s))
+                     filename: ActiveStorage::Filename.new(filename.presence || blob.filename.to_s))
       { url: url, expires_at: expires_in.from_now }
     rescue StandardError => e
       raise unless fallible

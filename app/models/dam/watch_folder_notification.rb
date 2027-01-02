@@ -17,6 +17,7 @@ module Dam
       drop_refused
       drop_quarantined
       duplicate_removed
+      document_checked_in
     ].freeze
 
     # Associations
@@ -108,6 +109,27 @@ module Dam
         status: "unread",
         metadata: { asset_id: asset.id, asset_name: asset.name,
                     dropped_by: dropped_by && Dam.config.serialize_user.call(dropped_by) }.compact
+      )
+    end
+
+    # A network drop that became the next version of a document its uploader had checked out, or
+    # was the same as its latest version. result: a Dam::DocumentVersions::Result.
+    def self.create_document_checked_in(folder, file_path, asset:, result:, dropped_by:)
+      message = if result.unchanged?
+        "#{File.basename(file_path)} hasn't changed, so \"#{asset.name}\" stays at version #{result.number}"
+      else
+        "#{File.basename(file_path)} is now version #{result.number} of \"#{asset.name}\""
+      end
+      create!(
+        watched_folder: folder,
+        tenant: folder.tenant,
+        type: "document_checked_in",
+        title: "Document Checked In",
+        message: message,
+        file_path: file_path,
+        status: "unread",
+        metadata: { asset_id: asset.id, asset_name: asset.name, version: result.number, unchanged: result.unchanged?,
+                    dropped_by: Dam.config.serialize_user.call(dropped_by) }
       )
     end
 

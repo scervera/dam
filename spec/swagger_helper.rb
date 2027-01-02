@@ -35,6 +35,10 @@ module OpenapiSchemas
       thumbnail_url: nullable(STRING), preview_url: nullable(STRING), poster_frame_url: nullable(STRING),
       file_type: nullable(STRING).merge(description: "MIME type"), content_type: nullable(STRING),
       file_category: nullable(STRING).merge(description: "image, video, audio, pdf or document"),
+      versionable: BOOLEAN.merge(description: "A document or design file: it has versions and can be checked out"),
+      version: INTEGER.merge(description: "The number of the latest version, which the asset's own file is"),
+      checked_out_by: nullable(ANY_OBJECT), checked_out_at: nullable(TIME),
+      checked_out_version: nullable(INTEGER).merge(description: "The version they took"),
       video_dimensions: dimensions
     }
   end
@@ -90,6 +94,10 @@ module OpenapiSchemas
       AssetList: object({ data: list(ref(:AssetListItem)), included: list(ref(:Tag)),
                           meta: object(page_meta.merge(has_next_page: BOOLEAN, has_prev_page: BOOLEAN)) }),
       TaggedAsset: object({ data: ref(:AssetResource), included: list(ref(:Tag)), message: STRING }, optional: [ :message ]),
+      AssetVersion: object({ number: INTEGER, current: BOOLEAN, created_at: TIME, user: nullable(ANY_OBJECT), note: nullable(STRING),
+                             restored_from: nullable(INTEGER).merge(description: "The older version this one brought back"),
+                             filename: nullable(STRING), content_type: nullable(STRING), byte_size: nullable(INTEGER),
+                             checksum: nullable(STRING), thumbnail_url: nullable(STRING), preview_url: nullable(STRING) }),
       LineageAsset: object({ id: STRING, parent_asset_id: nullable(STRING), lineage_id: STRING, derivative_kind: STRING,
                              relation: STRING, name: STRING, file_type: nullable(STRING), created_at: TIME,
                              thumbnail_url: nullable(STRING), file_url: nullable(STRING) }),
@@ -123,7 +131,9 @@ module OpenapiSchemas
                        asset_id: nullable(INTEGER).merge(description: "The asset, once done"),
                        duplicate: BOOLEAN.merge(description: "The library already had the file: asset_id is the asset that has it"),
                        checksum_wanted: BOOLEAN.merge(description: "In the answer to POST /uploads: the library has a file of this size, so POST /uploads/{id}/checksum may save sending it"),
+                       version: nullable(INTEGER).merge(description: "Of a check-in: the document's version now (with duplicate, the file hadn't changed). Of a duplicate: the asset's version that has the file"),
                        error: nullable(STRING).merge(description: "Why it failed"),
+                       error_code: nullable(STRING).merge(description: "Why a check-in failed: checked_out, newer_version, filename_mismatch, not_versionable, invalid_file or deleted"),
                        parts: list(object({ part_number: INTEGER, etag: STRING, size: INTEGER }))
                          .merge(description: "Bucket uploads still arriving: the parts the bucket has") },
                      optional: [ :parts, :checksum_wanted ]),

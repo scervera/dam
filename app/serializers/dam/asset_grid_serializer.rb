@@ -23,6 +23,12 @@ module Dam
     attribute(:poster_frame_url) { |asset| AssetUrls.poster_frame_url(asset) }
     attribute(:file_type) { |asset| AssetUrls.mime_type(asset) }
     attribute(:content_type) { |asset| AssetUrls.mime_type(asset) }
+    # Of documents and design files (see Dam::DocumentVersions); others stay at version 1.
+    attribute(:versionable, &:versionable?)
+    attribute(:version, &:current_version)
+    attribute(:checked_out_by) { |asset| asset.checkout_json[:checked_out_by] }
+    attribute(:checked_out_at) { |asset| asset.checkout_json[:checked_out_at] }
+    attribute(:checked_out_version) { |asset| asset.checkout_json[:checked_out_version] }
     # Dimensions for the details panel (image / video resolution).
     attribute(:image_dimensions) { |asset| asset.respond_to?(:image_dimensions) ? asset.image_dimensions : nil }
     attribute(:video_dimensions) { |asset| AssetUrls.video_dimensions(asset) }

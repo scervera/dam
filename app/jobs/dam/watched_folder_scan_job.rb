@@ -87,7 +87,10 @@ module Dam
       file_path = entry.path
       begin
         dropped_by = drop_user(folder, entry.dropped_by_id) if entry.drop?
-        if import_file(file_path, folder, scan, drop: entry.drop?, dropped_by: dropped_by) == :imported
+        case import_file(file_path, folder, scan, drop: entry.drop?, dropped_by: dropped_by)
+        when :checked_in
+          scan.increment_files_processed! # Has its own notification.
+        when :imported
           scan.increment_files_processed!
           Dam::WatchFolderNotification.create_file_imported(folder, file_path, dropped_by: dropped_by)
         else
@@ -125,7 +128,8 @@ module Dam
     @drop_users[user_id] = user unless user.nil? || user.try(:disabled?)
   end
 
-  # Imports one file. Returns :imported, or :skipped for files that are too large, of an
+  # Imports one file. Returns :imported, :checked_in for a network drop that became a new
+  # version of the document its uploader has checked out, or :skipped for files that are too large, of an
   # unsupported type, already imported, or already in the library under any name. Network drops (drop: true) are always removed
   # once imported, and when too large; those of an unsupported type, and documents that are
   # folders, go to quarantine. dropped_by owns the asset.
@@ -185,6 +189,10 @@ module Dam
     unless tenant_user
       Rails.logger.error "❌ WATCHED_FOLDER_SCAN_JOB: No active user found for tenant #{folder.tenant.name}. Cannot create asset."
       raise "No active user found for tenant #{folder.tenant.name}"
+    end
+
+    if dropped_by && check_in(file_path, mime_type, folder, dropped_by)
+      return :checked_in
     end
 
       # Create asset record with explicit tenant assignment
@@ -248,6 +256,32 @@ module Dam
   rescue => e
     Rails.logger.error "Error importing file #{file_path}: #{e.message}"
     raise e
+  end
+
+  # Checks the file in when dropped_by has the document with its name checked out. Returns whether
+  # it did; a file that can't be checked in is imported like any other.
+  def check_in(file_path, mime_type, folder, dropped_by)
+    file_name = File.basename(file_path)
+    document = Dam::DocumentVersions.checked_out_document(tenant: folder.tenant, user: dropped_by, filename: file_name)
+    return false unless document
+
+    blob = File.open(file_path, "rb") do |io|
+      return false if Dam::FileContents.mismatch?(io, mime_type)
+
+      ActiveStorage::Blob.create_and_upload!(io: io, filename: file_name, content_type: mime_type, identify: false)
+    end
+    begin
+      result = Dam::DocumentVersions.check_in(document, blob, user: dropped_by, filename: file_name)
+    ensure
+      blob.purge unless result && !result.unchanged?
+    end
+
+    File.delete(file_path)
+    Dam::WatchFolderNotification.create_document_checked_in(folder, file_path, asset: document, result: result, dropped_by: dropped_by)
+    true
+  rescue Dam::DocumentVersions::Refused => e
+    Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: #{file_name} isn't a new version of asset #{document.id}: #{e.message}"
+    false
   end
 
   def remove_oversized_file(file_path, folder)
