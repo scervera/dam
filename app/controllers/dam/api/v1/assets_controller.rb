@@ -140,8 +140,8 @@ module Dam::Api
             end
 
             begin
-              @asset = current_user.assets.build(asset_params)
-              @asset.tenant = Dam.current_tenant unless @asset.tenant
+              @asset = Dam::Asset.new(asset_params)
+              @asset.assign_attributes(user: current_user, tenant: Dam.current_tenant || current_user.tenant)
               build_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - upload_perf_start
               Rails.logger.info "⏱ ASSET_UPLOAD_PERF: build_done in #{build_elapsed.round(3)}s"
 
@@ -151,11 +151,14 @@ module Dam::Api
                 authorize @asset, :tag?
               end
 
-              if @asset.save
+              if (added = Dam::Deduplication.add(@asset))
+                @asset = added.asset
                 save_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - upload_perf_start
                 Rails.logger.info "⏱ ASSET_UPLOAD_PERF: save_done in #{save_elapsed.round(3)}s (includes storage upload + DB + after_commit callbacks)"
 
-                render_success(normalize_file_metadata!(Dam::AssetSerializer.flat(@asset), @asset), :created)
+                # A file the library already has: the asset that has it, instead of a new one.
+                payload = normalize_file_metadata!(Dam::AssetSerializer.flat(@asset), @asset)
+                render_success(payload.merge(duplicate: added.duplicate?), added.duplicate? ? :ok : :created)
                 total_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - upload_perf_start
                 Rails.logger.info "⏱ ASSET_UPLOAD_PERF: request_complete total=#{total_elapsed.round(3)}s asset_id=#{@asset.id}"
               else

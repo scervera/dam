@@ -71,6 +71,14 @@ module Dam
       drop_zone_subscriptions.where(user: user).destroy_all
     end
 
+    # Records asset as a file of this zone, which adds the zone's tags. An asset the zone
+    # already has keeps its first record.
+    def take!(asset, uploaded_by:, filename:, file_size:)
+      drop_zone_files.find_by(asset: asset) ||
+        drop_zone_files.create!(asset: asset, uploaded_by: uploaded_by, uploaded_at: Time.current, tenant: tenant,
+                                metadata: { original_filename: filename, content_type: asset.content_type, file_size: file_size })
+    end
+
     def notify_subscribers_of_new_file(file, uploaded_by)
       Rails.logger.info "New file uploaded to Drop Zone '#{name}' by #{uploaded_by.email}: #{file.asset.filename}"
     end

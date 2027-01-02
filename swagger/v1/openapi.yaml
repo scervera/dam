@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.14.0
+  version: 0.15.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -2411,6 +2411,47 @@ paths:
               type: string
               format: binary
         required: true
+  "/uploads/{id}/checksum":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+      required: true
+    post:
+      summary: Finish an upload whose file the library already has
+      tags:
+      - Uploads
+      operationId: checkUploadChecksum
+      description: Worth asking when checksum_wanted is true. The upload is done,
+        with duplicate and asset_id, when the library has the file; otherwise it is
+        still receiving, and the file has to be sent.
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Upload"
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                checksum:
+                  type: string
+                  description: Base64 MD5 of the whole file
+              required:
+              - checksum
+        required: true
   "/uploads/{id}/part_url":
     parameters:
     - name: id
@@ -2822,6 +2863,61 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+  "/duplicate_drops":
+    get:
+      summary: List network drops the library already had
+      tags:
+      - Watched folders
+      operationId: listDuplicateDrops
+      description: 'The current user''s own: the latest 100, and how many there are
+        in all. name is the dropped file''s; the asset has the same contents. Kept
+        for 30 days or until cleared.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/DuplicateDrop"
+                  total:
+                    type: integer
+                required:
+                - items
+                - total
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+    delete:
+      summary: Clear network drops the library already had
+      tags:
+      - Watched folders
+      operationId: clearDuplicateDrops
+      description: Takes them off the list. Nothing is deleted from the library.
+      parameters:
+      - name: ids[]
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+      responses:
+        '204':
+          description: No Content
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/face_people":
     get:
       summary: List people
@@ -3176,6 +3272,10 @@ components:
           type: array
           items:
             "$ref": "#/components/schemas/Tag"
+        duplicate:
+          type: boolean
+          description: 'In the answer to POST /assets: the library already had the
+            file (200), and this is the asset that has it'
       required:
       - id
       - name
@@ -4020,7 +4120,15 @@ components:
         asset_id:
           type: integer
           nullable: true
-          description: The new asset, once done
+          description: The asset, once done
+        duplicate:
+          type: boolean
+          description: 'The library already had the file: asset_id is the asset that
+            has it'
+        checksum_wanted:
+          type: boolean
+          description: 'In the answer to POST /uploads: the library has a file of
+            this size, so POST /uploads/{id}/checksum may save sending it'
         error:
           type: string
           nullable: true
@@ -4049,6 +4157,7 @@ components:
       - byte_size
       - received_bytes
       - asset_id
+      - duplicate
       - error
     DropZoneFile:
       type: object
@@ -4103,6 +4212,9 @@ components:
         metadata:
           type: object
           additionalProperties: true
+        duplicate:
+          type: boolean
+          description: 'In the answer to an upload: the library already had the file'
       required:
       - id
       - asset
@@ -4244,6 +4356,26 @@ components:
       - size
       - dropped_at
       - watched_folder
+    DuplicateDrop:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        asset_id:
+          type: integer
+        asset_name:
+          type: string
+        dropped_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - name
+      - asset_id
+      - asset_name
+      - dropped_at
     FolderScan:
       type: object
       properties:

@@ -12,7 +12,7 @@ RSpec.describe "DAM API" do
   let(:user) { create_user(tenant, role: "admin") }
   let(:member) { create_user(tenant) }
   let(:Authorization) { "Bearer #{user.api_token}" }
-  let(:upload_file) { Rack::Test::UploadedFile.new(StringIO.new(DamSpecHelpers::PNG), "image/png", original_filename: "up.png") }
+  let(:upload_file) { Rack::Test::UploadedFile.new(StringIO.new("#{DamSpecHelpers::PNG}new"), "image/png", original_filename: "up.png") }
 
   let!(:an_asset) { create_asset(user).tap { _1.add_tag("sermon") } }
   let(:a_tag) { Dam::Tag.find_by!(name: "sermon", tenant: tenant) }
@@ -524,6 +524,17 @@ RSpec.describe "DAM API" do
     end
   end
 
+  path "/uploads/{id}/checksum" do
+    parameter name: :id, in: :path, schema: integer
+    let(:id) { an_upload.id }
+    endpoint :post, "Finish an upload whose file the library already has", id: "checkUploadChecksum", tag: "Uploads", returns: ref(:Upload),
+             takes: object({ checksum: string.merge(description: "Base64 MD5 of the whole file") }),
+             about: "Worth asking when checksum_wanted is true. The upload is done, with duplicate and asset_id, when the library " \
+                    "has the file; otherwise it is still receiving, and the file has to be sent." do
+      let(:body) { { checksum: "1B2M2Y8AsgTpgAmY7PhCfg==" } }
+    end
+  end
+
   path "/uploads/{id}/part_url" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_upload.id }
@@ -619,6 +630,17 @@ RSpec.describe "DAM API" do
     let(:id) { a_quarantined_drop.id }
     endpoint :delete, "Delete a network drop that couldn't be imported", id: "deleteQuarantinedDrop", tag: "Watched folders", status: 204,
              query: { watched_folder_id: integer }
+  end
+
+  path "/duplicate_drops" do
+    endpoint :get, "List network drops the library already had", id: "listDuplicateDrops", tag: "Watched folders",
+             returns: object({ items: list(ref(:DuplicateDrop)), total: integer }),
+             about: "The current user's own: the latest 100, and how many there are in all. name is the dropped file's; the asset has " \
+                    "the same contents. Kept for 30 days or until cleared." do
+      before { Dam::DuplicateDrop.remember!(user: user, asset: an_asset, name: "copy.png") }
+    end
+    endpoint :delete, "Clear network drops the library already had", id: "clearDuplicateDrops", tag: "Watched folders", status: 204,
+             query: { "ids[]": list(integer) }, about: "Takes them off the list. Nothing is deleted from the library."
   end
 
   # --- Faces

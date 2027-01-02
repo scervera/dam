@@ -10,6 +10,9 @@ module Dam
       #   destination "bucket" (parts of piece_size go straight to the S3 bucket):
       #     POST uploads/:id/part_url { part_number } -> { url, expires_at }; PUT the part there and
       #          keep the ETag the bucket answers with
+      #   POST   uploads/:id/checksum { checksum } -> done, with duplicate and asset_id, when the library
+      #                                          already has the file. Worth asking when the announcement's
+      #                                          answer says checksum_wanted; sending the file works too
       #   POST   uploads/:id/finish           -> 202 ({ parts: [{ part_number, etag }] } for the bucket);
       #                                          the asset is created in the background
       #   GET    uploads/:id                  -> status: receiving, finishing, done (asset_id) or failed (error)
@@ -34,13 +37,13 @@ module Dam
             existing = attrs[:client_id].presence && uploads.find_by(client_id: attrs[:client_id])
             # A finished or failed file sent again is a new upload.
             existing = existing.destroy! && nil if existing&.done? || existing&.failed?
-            next render_upload(existing) if existing
+            next render_announced(existing) if existing
 
             upload = uploads.new(attrs.merge(drop_zone_id: drop_zone&.id, collection_id: collection&.id))
             next render_code(:invalid, upload.errors.full_messages.to_sentence, :unprocessable_content) unless upload.save
 
             upload.start_in_bucket!(bucket) if bucket
-            render_upload(upload, :created)
+            render_announced(upload, :created)
           end
         end
 
@@ -59,6 +62,13 @@ module Dam
             render_code(:wrong_offset, "Send the next piece from received_bytes.", :conflict,
                         received_bytes: @upload.pieces.received_bytes)
           end
+        end
+
+        # The base64 MD5 of the whole file, before sending it.
+        def checksum
+          value = params.require(:checksum).to_s
+          @upload.finish_with_match!(value) if @upload.receiving?
+          render_upload(@upload)
         end
 
         def part_url
@@ -155,6 +165,12 @@ module Dam
           needed += byte_size if Dam::AssetUrls.disk?(ActiveStorage::Blob.service)
           free = Dam::AssetUpload.free_bytes
           free.nil? || free >= needed
+        end
+
+        # checksum_wanted: the library has a file of this size, so it may have this one.
+        def render_announced(upload, status = :ok)
+          wanted = upload.receiving? && Dam::Deduplication.size_known?(tenant_id: upload.tenant_id, byte_size: upload.byte_size)
+          render json: upload.as_api_json.merge(checksum_wanted: wanted), status: status
         end
 
         def render_upload(upload, status = :ok) = render(json: upload.as_api_json, status: status)

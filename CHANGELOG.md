@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.15.0
+
+### Added
+- **Files are stored once.** A file whose checksum and size match one in the tenant's library isn't stored again, whatever its name: uploads in pieces, `POST /assets`, drop zones, watched folders and network drops end with the asset that already has it. That asset gets the new copy's tags, collection and drop zone, and comes out of the recycle bin if it was there. Image edits are exempt. See "Files the library already has" in the README.
+- `POST /uploads/:id/checksum` finishes an upload before its bytes are sent, when the library has the file. The answer to `POST /uploads` says `checksum_wanted` when that's possible. Uploads have `duplicate`.
+- `Dam::Deduplication.add(asset)`, for hosts that add files themselves.
+- `dam_assets.file_checksum` and `file_byte_size`.
+
+### Changed
+- `POST /assets` answers 200 with the existing asset for a duplicate (201 for a new one), and both have `duplicate`. So do the files in the answer of `POST /drop_zones/:id/upload`, which now refuses a type before storing the file rather than after.
+- In a watched folder, a file the library already has counts as skipped. It's removed like an imported one; where originals are kept, it's remembered in `dam_watched_folder_duplicates` and not read again until it changes. Removing one is announced by a new notification type, `duplicate_removed`, which names the asset that has the file.
+- Whoever dropped such a file over the network finds it in `GET /duplicate_drops`, with the asset that has it, and `DELETE /duplicate_drops?ids[]=` clears it. Kept for 30 days in `dam_duplicate_drops`.
+
+### Upgrading
+Add a migration. It copies the checksums Active Storage already has; no stored file is read. Duplicates already in the library stay as they are.
+
+```ruby
+class AddDeduplicationToDam < ActiveRecord::Migration[8.1]
+  def up
+    change_table :dam_assets, bulk: true do |t|
+      t.string :file_checksum
+      t.bigint :file_byte_size
+      t.index [ :tenant_id, :file_byte_size, :file_checksum ], name: "index_dam_assets_on_tenant_id_and_file"
+    end
+    Dam::Asset.reset_column_information
+    Dam::Asset.copy_file_facts!
+
+    add_column :dam_asset_uploads, :duplicate, :boolean, default: false, null: false
+
+    create_table :dam_watched_folder_duplicates do |t|
+      t.references :watched_folder, null: false, index: false, foreign_key: { to_table: :dam_watched_folders, on_delete: :cascade }
+      t.references :asset, null: false, foreign_key: { to_table: :dam_assets, on_delete: :cascade }
+      t.string :path, null: false
+      t.bigint :byte_size, null: false
+      t.datetime :modified_at, null: false
+      t.timestamps
+      t.index [ :watched_folder_id, :path ], unique: true, name: "index_dam_watched_folder_duplicates_on_folder_and_path"
+    end
+
+    create_table :dam_duplicate_drops do |t|
+      t.references :tenant, null: false, foreign_key: { on_delete: :cascade }
+      t.references :user, null: false, index: false, foreign_key: { on_delete: :cascade }
+      t.references :asset, null: false, foreign_key: { to_table: :dam_assets, on_delete: :cascade }
+      t.string :name, null: false
+      t.datetime :dropped_at, null: false
+      t.timestamps
+      t.index [ :user_id, :asset_id, :name ], unique: true
+    end
+  end
+
+  def down
+    drop_table :dam_duplicate_drops
+    drop_table :dam_watched_folder_duplicates
+    remove_column :dam_asset_uploads, :duplicate
+    change_table :dam_assets, bulk: true do |t|
+      t.remove_index name: "index_dam_assets_on_tenant_id_and_file"
+      t.remove :file_checksum, :file_byte_size
+    end
+  end
+end
+```
+
 ## 0.14.0
 
 ### Added

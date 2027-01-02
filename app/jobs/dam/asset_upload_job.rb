@@ -6,6 +6,8 @@ module Dam
   #
   # A file sent to the bucket is joined there from its parts and read once, for its checksum
   # and its type; the asset then uses the object in place.
+  #
+  # A file the library already has isn't stored again: the upload ends with that asset.
   class AssetUploadJob < ApplicationJob
     queue_as { Dam.config.queue_name(:default) }
 
@@ -32,8 +34,7 @@ module Dam
     private
 
     def add_to_library(upload)
-      drop_zone = upload.drop_zone_id && Dam::DropZone.where(tenant: upload.tenant).find_by(id: upload.drop_zone_id)
-      return upload.fail!("The drop zone was deleted.") if upload.drop_zone_id && !drop_zone
+      return upload.fail!("The drop zone was deleted.") if upload.drop_zone_id && !upload.drop_zone
 
       asset = Dam::Asset.new(tenant: upload.tenant, user: upload.user, name: upload.name.presence || upload.filename,
                              description: upload.description, image_width: upload.image_width, image_height: upload.image_height)
@@ -42,42 +43,30 @@ module Dam
         blob = blob_from_bucket(upload) or return
         begin
           asset.file.attach(blob)
-          saved = save_asset(upload, asset, drop_zone)
+          added = save_asset(upload, asset)
         ensure
           # A blob no asset took: remove it with its file.
-          blob.purge unless saved
+          blob.purge unless added && !added.duplicate?
         end
-        return unless saved
       else
         upload.pieces.path.open("rb") do |io|
           asset.file.attach(io: io, filename: upload.filename, content_type: upload.content_type.presence)
-          save_asset(upload, asset, drop_zone) or return
+          added = save_asset(upload, asset)
         end
       end
+      return unless added
 
-      add_to_collection(upload, asset)
-      upload.update!(status: "done", asset: asset, error: nil)
+      upload.done!(added.asset, duplicate: added.duplicate?)
       upload.pieces.delete unless upload.bucket?
     end
 
-    # Saves the asset (with its drop zone file); false after failing the upload.
-    def save_asset(upload, asset, drop_zone)
-      unless asset.valid?
-        upload.fail!(asset.errors.full_messages.to_sentence)
-        return false
-      end
-      if drop_zone && !drop_zone.accepts_file_type?(asset.file_type)
-        upload.fail!("This drop zone doesn't take #{asset.file_type} files.")
-        return false
-      end
+    # Adds the asset (with its drop zone file), or finds the one that has the same file (see
+    # Dam::Deduplication); nil after failing the upload.
+    def save_asset(upload, asset)
+      refusal = asset.valid? ? upload.drop_zone_refusal(asset) : asset.errors.full_messages.to_sentence
+      return upload.fail!(refusal) && nil if refusal
 
-      ActiveRecord::Base.transaction do
-        asset.save!
-        drop_zone&.drop_zone_files&.create!(asset: asset, uploaded_by: upload.user, uploaded_at: Time.current, tenant: upload.tenant,
-                                            metadata: { original_filename: upload.filename, content_type: asset.file.content_type,
-                                                        file_size: upload.byte_size })
-      end
-      true
+      Dam::Deduplication.add(asset) { |added| upload.add_to_drop_zone(added) }
     end
 
     # Bytes read from the start of a bucket file to tell its type.
@@ -117,13 +106,6 @@ module Dam
       raise unless Dam::Bucket.service_error?(e)
 
       false
-    end
-
-    # The collection may have been deleted meanwhile: the asset is in the library all the same.
-    def add_to_collection(upload, asset)
-      return unless upload.collection_id
-
-      Dam::Collection.where(tenant: upload.tenant, user: upload.user).find_by(id: upload.collection_id)&.add_asset(asset)
     end
   end
 end

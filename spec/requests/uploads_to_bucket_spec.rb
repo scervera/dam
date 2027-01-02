@@ -49,6 +49,34 @@ RSpec.describe "Uploads straight to the bucket" do
 
   def finish(id, parts) = post("/api/v1/uploads/#{id}/finish", params: { parts: parts }, headers: headers, as: :json)
 
+  describe "a file the library already has" do
+    let!(:existing) do
+      Dam::Asset.new(name: "Beach", tenant: tenant, user: writer).tap do |asset|
+        asset.file.attach(io: StringIO.new(jpeg), filename: "Beach.jpg", content_type: "image/jpeg")
+        asset.save!
+      end
+    end
+
+    it "drops the multipart upload when the checksum says so" do
+      announce
+      upload = Dam::AssetUpload.find(json["id"])
+      post "/api/v1/uploads/#{upload.id}/checksum", params: { checksum: OpenSSL::Digest::MD5.base64digest(jpeg) }, headers: headers, as: :json
+      expect(json).to include("status" => "done", "duplicate" => true, "asset_id" => existing.id)
+      expect(requests(:abort_multipart_upload).sole[:params]).to include(key: upload.storage_key, upload_id: "multi-1")
+    end
+
+    it "deletes the second copy when it was sent anyway" do
+      announce
+      upload = Dam::AssetUpload.find(json["id"])
+      # Blobs find the service by its name, which is the test service's.
+      expect(existing.file.blob.service).to receive(:delete).with(upload.storage_key).once.and_call_original
+      finish(upload.id, [ { part_number: 1, etag: '"e1"' } ])
+      perform_enqueued_jobs(only: Dam::AssetUploadJob)
+      expect(upload.reload).to have_attributes(status: "done", duplicate: true, asset: existing)
+      expect(ActiveStorage::Blob.exists?(key: upload.storage_key)).to be(false)
+    end
+  end
+
   it "starts a multipart upload, signs a link per part, and adds the joined file" do
     announce(client_id: "beach-1")
     expect(response).to have_http_status(:created)

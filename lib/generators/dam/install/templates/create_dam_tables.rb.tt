@@ -12,6 +12,8 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.text "description"
       t.jsonb "edit_recipe", default: {}, null: false
       t.text "exif_data"
+      t.bigint "file_byte_size"
+      t.string "file_checksum"
       t.integer "image_height"
       t.integer "image_width"
       t.bigint "import_scan_id"
@@ -35,6 +37,7 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.index ["purge_after"], name: "index_dam_assets_on_purge_after"
       t.index ["tenant_id", "created_at"], name: "index_dam_assets_on_tenant_id_and_created_at"
       t.index ["tenant_id", "deleted_at", "created_at"], name: "index_dam_assets_on_tenant_id_and_deleted_at_and_created_at"
+      t.index ["tenant_id", "file_byte_size", "file_checksum"], name: "index_dam_assets_on_tenant_id_and_file"
       t.index ["tenant_id", "lineage_id"], name: "index_dam_assets_on_tenant_id_and_lineage_id"
       t.index ["tenant_id", "updated_at", "id"], name: "index_dam_assets_on_tenant_id_and_updated_at_and_id"
       t.index ["tenant_id"], name: "index_dam_assets_on_tenant_id"
@@ -77,6 +80,7 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.text "description"
       t.string "destination", default: "server", null: false
       t.bigint "drop_zone_id"
+      t.boolean "duplicate", default: false, null: false
       t.string "error"
       t.string "filename", null: false
       t.integer "image_height"
@@ -217,6 +221,33 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
       t.index ["user_id"], name: "index_dam_group_memberships_on_user_id"
     end
 
+    # Network drops the library already had, for the people who dropped them (Dam::DuplicateDrop).
+    create_table "dam_duplicate_drops" do |t|
+      t.bigint "asset_id", null: false
+      t.datetime "created_at", null: false
+      t.datetime "dropped_at", null: false
+      t.string "name", null: false
+      t.bigint "tenant_id", null: false
+      t.datetime "updated_at", null: false
+      t.bigint "user_id", null: false
+      t.index ["asset_id"], name: "index_dam_duplicate_drops_on_asset_id"
+      t.index ["tenant_id"], name: "index_dam_duplicate_drops_on_tenant_id"
+      t.index ["user_id", "asset_id", "name"], name: "index_dam_duplicate_drops_on_user_id_and_asset_id_and_name", unique: true
+    end
+
+    # Files left in watched folders that the library already had (Dam::WatchedFolderDuplicate).
+    create_table "dam_watched_folder_duplicates" do |t|
+      t.bigint "asset_id", null: false
+      t.bigint "byte_size", null: false
+      t.datetime "created_at", null: false
+      t.datetime "modified_at", null: false
+      t.string "path", null: false
+      t.datetime "updated_at", null: false
+      t.bigint "watched_folder_id", null: false
+      t.index ["asset_id"], name: "index_dam_watched_folder_duplicates_on_asset_id"
+      t.index ["watched_folder_id", "path"], name: "index_dam_watched_folder_duplicates_on_folder_and_path", unique: true
+    end
+
     create_table "dam_watched_folders" do |t|
       t.boolean "active", default: true
       t.text "auto_tags"
@@ -353,6 +384,11 @@ class CreateDamTables < ActiveRecord::Migration[<%= ActiveRecord::Migration.curr
     add_foreign_key "dam_tags", "<%= tenant_table %>", column: "tenant_id"
     add_foreign_key "dam_watch_folder_notifications", "<%= tenant_table %>", column: "tenant_id"
     add_foreign_key "dam_watch_folder_notifications", "dam_watched_folders", column: "watched_folder_id"
+    add_foreign_key "dam_duplicate_drops", "dam_assets", column: "asset_id", on_delete: :cascade
+    add_foreign_key "dam_duplicate_drops", "<%= tenant_table %>", column: "tenant_id", on_delete: :cascade
+    add_foreign_key "dam_duplicate_drops", "<%= user_table %>", column: "user_id", on_delete: :cascade
+    add_foreign_key "dam_watched_folder_duplicates", "dam_assets", column: "asset_id", on_delete: :cascade
+    add_foreign_key "dam_watched_folder_duplicates", "dam_watched_folders", column: "watched_folder_id", on_delete: :cascade
     add_foreign_key "dam_watched_folders", "<%= tenant_table %>", column: "tenant_id"
   end
 end

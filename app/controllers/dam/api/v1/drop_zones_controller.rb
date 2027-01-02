@@ -161,79 +161,21 @@ class Dam::Api::V1::DropZonesController < Dam::Api::V1::BaseController
         Rails.logger.info "Drop Zone Upload: File content type: #{file.content_type}"
         Rails.logger.info "Drop Zone Upload: File MIME type: #{file.content_type}"
 
-        # Create the asset directly using Dam::Asset to avoid association autoloading issues
-        asset = Dam::Asset.new(
-          user_id: current_user.id,
-          name: file.original_filename,
-          file: file,
-          tenant_id: Dam.current_tenant.id
-        )
-        # Ensure tenant is set (should be set by ApplicationRecord callback, but set explicitly for safety)
-        asset.tenant = Dam.current_tenant unless asset.tenant
-        # Fallback: set tenant_id directly if tenant object assignment didn't work
-        asset.tenant_id = Dam.current_tenant.id if asset.tenant_id.nil? && Dam.current_tenant
+        asset = Dam::Asset.new(user: current_user, tenant: Dam.current_tenant, name: file.original_filename, file: file)
 
-        if asset.save
-          Rails.logger.info "Drop Zone Upload: Asset created successfully with ID #{asset.id}"
-          Rails.logger.info "Drop Zone Upload: Asset file type: #{asset.file_type}"
+        if asset.valid? && !@drop_zone.accepts_file_type?(asset.file_type)
+          errors << "File type '#{asset.file_type}' not accepted by this drop zone. Accepted types: #{@drop_zone.accepted_file_types_array.join(', ')}"
+          next
+        end
 
-          # Check if drop zone accepts this file type
-          unless @drop_zone.accepts_file_type?(asset.file_type)
-            error_msg = "File type '#{asset.file_type}' not accepted by this drop zone. Accepted types: #{@drop_zone.accepted_file_types_array.join(', ')}"
-            Rails.logger.warn "Drop Zone Upload: #{error_msg}"
-            errors << error_msg
-            # Clean up the asset
-            asset.destroy
-            next
-          end
+        # A file the library already has joins the zone as the asset that has it.
+        drop_zone_file = nil
+        added = Dam::Deduplication.add(asset) do |stored|
+          drop_zone_file = @drop_zone.take!(stored, uploaded_by: current_user, filename: file.original_filename, file_size: file.size)
+        end
 
-          # Create the drop zone file record using the association
-          drop_zone_file = @drop_zone.drop_zone_files.build(
-            asset: asset,
-            uploaded_by: current_user,
-            uploaded_at: Time.current,
-            tenant: Dam.current_tenant,
-            metadata: {
-              original_filename: file.original_filename,
-              content_type: file.content_type,
-              file_size: file.size
-            }
-          )
-
-          Rails.logger.info "Drop Zone Upload: Attempting to save drop_zone_file with drop_zone_id=#{@drop_zone.id}, asset_id=#{asset.id}, uploaded_by_id=#{current_user.id}, tenant_id=#{Dam.current_tenant&.id}"
-          Rails.logger.info "Drop Zone Upload: drop_zone_file valid? #{drop_zone_file.valid?}"
-          Rails.logger.info "Drop Zone Upload: drop_zone_file errors: #{drop_zone_file.errors.full_messages.inspect}" unless drop_zone_file.valid?
-
-          begin
-            saved = drop_zone_file.save
-            Rails.logger.info "Drop Zone Upload: save returned: #{saved}, drop_zone_file.id: #{drop_zone_file.id}, persisted?: #{drop_zone_file.persisted?}, errors: #{drop_zone_file.errors.full_messages.inspect}"
-
-            if saved && drop_zone_file.persisted?
-              Rails.logger.info "Drop Zone Upload: Drop zone file record created with ID #{drop_zone_file.id}"
-              begin
-                uploaded_files << drop_zone_file_serializer(drop_zone_file)
-              rescue => serializer_error
-                Rails.logger.error "Drop Zone Upload: Serializer error: #{serializer_error.message}"
-                Rails.logger.error "Drop Zone Upload: Serializer backtrace: #{serializer_error.backtrace.first(5).join('\n')}"
-                # Don't fail the upload if serializer fails - the record was created successfully
-                uploaded_files << { id: drop_zone_file.id, asset_id: asset.id, uploaded_at: drop_zone_file.uploaded_at }
-              end
-            else
-              error_msg = "Failed to create drop zone file record for #{file.original_filename}: #{drop_zone_file.errors.full_messages.join(', ')}"
-              Rails.logger.error "Drop Zone Upload: #{error_msg}"
-              Rails.logger.error "Drop Zone Upload: Full errors: #{drop_zone_file.errors.inspect}"
-              errors << error_msg
-              # Clean up the asset if drop zone file creation failed
-              asset.destroy
-            end
-          rescue => e
-            error_msg = "Failed to create drop zone file record for #{file.original_filename}: #{e.message}"
-            Rails.logger.error "Drop Zone Upload: Exception: #{error_msg}"
-            Rails.logger.error "Drop Zone Upload: Backtrace: #{e.backtrace.first(10).join('\n')}"
-            errors << error_msg
-            # Clean up the asset if drop zone file creation failed
-            asset.destroy
-          end
+        if added
+          uploaded_files << drop_zone_file_serializer(drop_zone_file).merge(duplicate: added.duplicate?)
         else
           error_msg = "Failed to upload #{file.original_filename}: #{asset.errors.full_messages.join(', ')}"
           Rails.logger.error "Drop Zone Upload: #{error_msg}"

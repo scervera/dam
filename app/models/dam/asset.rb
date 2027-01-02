@@ -68,6 +68,7 @@ module Dam
     validate :file_size_validation
     validate :file_contents_match_type, on: :create
 
+    before_save :record_file_facts
     after_create :apply_pending_tag_names
 
     # Extract EXIF data and generate thumbnail after file is attached and transaction is committed
@@ -313,6 +314,26 @@ module Dam
       Dam.announce("asset_deleted", asset: self)
     end
 
+    # The file's checksum and size, kept with the asset so files can be looked up by them (see
+    # Dam::Deduplication).
+    def record_file_facts
+      return unless attachment_changes["file"]
+
+      self.file_checksum = file.blob&.checksum
+      self.file_byte_size = file.blob&.byte_size
+    end
+
+    # Fills in file_checksum and file_byte_size of assets saved before the columns existed,
+    # from Active Storage's records. Run once, in the migration that adds them.
+    def self.copy_file_facts!
+      connection.update(<<~SQL.squish)
+        UPDATE dam_assets SET file_checksum = blobs.checksum, file_byte_size = blobs.byte_size
+        FROM active_storage_attachments attachments
+        JOIN active_storage_blobs blobs ON blobs.id = attachments.blob_id
+        WHERE attachments.record_type = 'Dam::Asset' AND attachments.name = 'file' AND attachments.record_id = dam_assets.id
+      SQL
+    end
+
     # Versions of a destroyed asset become originals.
     def release_derived_assets
       derived_assets.find_each { |asset| asset.update_attribute(:parent_asset_id, nil) }
@@ -427,6 +448,9 @@ module Dam
     def tag_names
       tags.pluck(:name)
     end
+
+    # Tags given to an asset that isn't saved yet.
+    def pending_tag_names = @pending_tag_names || []
 
     def apply_pending_tag_names
       return if @pending_tag_names.blank?

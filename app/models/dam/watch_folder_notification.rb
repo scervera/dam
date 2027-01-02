@@ -16,6 +16,7 @@ module Dam
       file_dropped
       drop_refused
       drop_quarantined
+      duplicate_removed
     ].freeze
 
     # Associations
@@ -91,6 +92,22 @@ module Dam
         file_path: file_path,
         status: "unread",
         metadata: { reason: reason, dropped_by: dropped_by && Dam.config.serialize_user.call(dropped_by) }.compact
+      )
+    end
+
+    # A file that was removed from the folder without being imported, because the library has it
+    # as asset, perhaps under another name.
+    def self.create_duplicate_removed(folder, file_path, asset:, dropped_by: nil)
+      create!(
+        watched_folder: folder,
+        tenant: folder.tenant,
+        type: "duplicate_removed",
+        title: "Already in the Library",
+        message: "#{File.basename(file_path)} wasn't added again: the library has it as \"#{asset.name}\"",
+        file_path: file_path,
+        status: "unread",
+        metadata: { asset_id: asset.id, asset_name: asset.name,
+                    dropped_by: dropped_by && Dam.config.serialize_user.call(dropped_by) }.compact
       )
     end
 
