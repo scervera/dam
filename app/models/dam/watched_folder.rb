@@ -4,6 +4,7 @@ module Dam
     belongs_to :tenant, class_name: Dam.tenant_class_name
     has_many :folder_scans, class_name: "Dam::FolderScan", dependent: :destroy
     has_many :assets, class_name: "Dam::Asset", foreign_key: "watched_folder_id", dependent: :nullify
+    has_many :watched_folder_duplicates, class_name: "Dam::WatchedFolderDuplicate", dependent: :delete_all
     has_many :watch_folder_notifications, class_name: "Dam::WatchFolderNotification", dependent: :destroy
 
     # Validations

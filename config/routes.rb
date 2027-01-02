@@ -28,6 +28,7 @@ Dam::Engine.routes.draw do
     resources :uploads, only: [ :show, :create, :destroy ] do
       member do
         put :piece
+        post :checksum
         post :part_url
         post :finish
       end
@@ -86,6 +87,8 @@ Dam::Engine.routes.draw do
     end
 
     resources :quarantined_drops, only: [ :index, :destroy ]
+    resource :duplicate_drops, only: :destroy
+    resources :duplicate_drops, only: :index
     resources :watched_folders do
       member do
         post :scan_now

@@ -126,7 +126,7 @@ module Dam
   end
 
   # Imports one file. Returns :imported, or :skipped for files that are too large, of an
-  # unsupported type, or already imported. Network drops (drop: true) are always removed
+  # unsupported type, already imported, or already in the library under any name. Network drops (drop: true) are always removed
   # once imported, and when too large; those of an unsupported type, and documents that are
   # folders, go to quarantine. dropped_by owns the asset.
   def import_file(file_path, folder, scan, drop: false, dropped_by: nil)
@@ -176,6 +176,8 @@ module Dam
       return :skipped
     end
 
+    return :skipped if keep_originals && Dam::WatchedFolderDuplicate.remembered?(folder, file_path)
+
     # The user auto-imported files are attributed to: the uploader of a network drop,
     # otherwise the host's import user.
     tenant_user = dropped_by || Dam.config.import_user_for.call(folder.tenant)
@@ -198,6 +200,7 @@ module Dam
 
     # Attach file using Active Storage
     # Open file and attach, ensuring it's properly saved
+    added = nil
     File.open(file_path, "rb") do |file_io|
       asset.file.attach(
         io: file_io,
@@ -205,8 +208,9 @@ module Dam
         content_type: mime_type
       )
 
-      # Save the asset (this also saves the attachment)
-      asset.save!
+      # Save the asset (this also saves the attachment), unless the library has the file
+      added = Dam::Deduplication.add(asset) or raise ActiveRecord::RecordInvalid, asset
+      next if added.duplicate?
 
       # Verify the file was actually written to storage
       unless asset.file.attached? && asset.file.service.exist?(asset.file.key)
@@ -217,7 +221,19 @@ module Dam
     end
 
     # Apply auto-tags from the watched folder
-    apply_auto_tags(asset, folder)
+    apply_auto_tags(added.asset, folder)
+
+    if added.duplicate?
+      Rails.logger.info "WATCHED_FOLDER_SCAN_JOB: #{file_name} is already in the library (asset #{added.asset.id})"
+      if keep_originals
+        Dam::WatchedFolderDuplicate.remember!(folder, file_path, added.asset)
+      else
+        File.delete(file_path)
+        Dam::WatchFolderNotification.create_duplicate_removed(folder, file_path, asset: added.asset, dropped_by: dropped_by)
+        Dam::DuplicateDrop.remember!(user: dropped_by, asset: added.asset, name: file_name) if dropped_by
+      end
+      return :skipped
+    end
 
     # Move semantics: remove the original once it's safely stored.
     delete_original_file(file_path, asset) unless keep_originals

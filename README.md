@@ -35,7 +35,7 @@ bin/rails generate dam:install --tenant-table=tenants --user-table=users
 bin/rails db:migrate
 ```
 
-The generator adds a migration for the DAM's 16 tables (all prefixed `dam_`, e.g. `dam_assets`, `dam_tags`) and `config/initializers/dam.rb`. Then mount the API inside your API scope:
+The generator adds a migration for the DAM's 18 tables (all prefixed `dam_`, e.g. `dam_assets`, `dam_tags`) and `config/initializers/dam.rb`. Then mount the API inside your API scope:
 
 ```ruby
 # config/routes.rb
@@ -262,6 +262,14 @@ Scans skip files that may still be arriving (modified less than `watched_file_se
 2. `PUT /uploads/:id/piece?offset=N`, with up to `piece_size` bytes of the file as the body (`application/octet-stream`). A 409 (`code: "wrong_offset"`) carries the `received_bytes` to go on from.
 3. `POST /uploads/:id/finish` answers 202; `Dam::AssetUploadJob` creates the asset in the background. Poll `GET /uploads/:id` until `status` is `done` (with `asset_id`) or `failed` (with `error`).
 
+#### Files the library already has
+
+Each tenant's library keeps one copy of a file: one with the same checksum and size isn't stored again, whatever its name. The upload ends as `done` with `duplicate: true` and the `asset_id` of the asset that has the file, which gets the upload's tags, collection and drop zone. If that asset is in the recycle bin, it's restored.
+
+To save sending such a file, look at `checksum_wanted` in the answer to step 1. When it's true the library has a file of that size: send the base64 MD5 of the whole file to `POST /uploads/:id/checksum` with `{ checksum }`. The answer is the upload, either `done` or still `receiving`, in which case go on with step 2. This is optional, and never restores from the recycle bin: for that the file itself has to arrive.
+
+A host that adds files itself should do it through `Dam::Deduplication.add(asset)` instead of `asset.save!`. It returns `nil` for an invalid asset, and otherwise a result with the `asset` in the library and `duplicate?`.
+
 #### Straight to the bucket
 
 With S3 storage and `upload_to_bucket` on, an upload's `destination` is `"bucket"`: the file goes from the sender straight into the bucket as a multipart upload, so the bytes never pass through your app or a proxy in front of it. Instead of step 2, for each part of `piece_size` bytes (16 MB, more for files over 160 GB; the last part is shorter):
@@ -321,7 +329,7 @@ People can upload into a watched folder over the network, through a server your 
 - A watched folder has `network_drops` (off by default), `drop_access` (`"writers"`: everyone who can upload, or `"groups"`: only members of `drop_group_ids`) and a `dav_slug`, made once from its name and kept when it is renamed (use it in the share's URL).
 - `folder.drop_allowed?(user)` tells your server whether a user may drop into a folder: drops on, folder active, the user a `dam_writer?` who isn't disabled, and with `"groups"` a member of one of the groups. Viewers never can.
 - `folder.drop_dir_for(user)` is the directory to serve that user. Each person only sees their own uploads.
-- Scans read every user's drop directory recursively, credit each file to its uploader (or `import_user_for` if that account is gone or disabled) and always delete drops after import, whatever `watched_folder_keep_originals` says. Oversized drops are removed with a notification. Drops of an unsupported type, damaged ones, and Pages, Numbers, Keynote and Pixelmator documents that are folders are never imported in part or deleted: they move to a folder called `⚠️ Not imported` in their uploader's drop directory (`Dam::DropQuarantine`). `GET /quarantined_drops` lists them and `DELETE /quarantined_drops/:id` deletes one. Leftover clutter, empty files and empty folders are cleaned up after an hour.
+- Scans read every user's drop directory recursively, credit each file to its uploader (or `import_user_for` if that account is gone or disabled) and always delete drops after import, whatever `watched_folder_keep_originals` says. Oversized drops are removed with a notification. Drops of an unsupported type, damaged ones, and Pages, Numbers, Keynote and Pixelmator documents that are folders are never imported in part or deleted: they move to a folder called `⚠️ Not imported` in their uploader's drop directory (`Dam::DropQuarantine`). `GET /quarantined_drops` lists them and `DELETE /quarantined_drops/:id` deletes one. Drops the library already has are removed too; `GET /duplicate_drops` tells the person who dropped them which asset has each, for 30 days or until they clear it with `DELETE /duplicate_drops?ids[]=`. Leftover clutter, empty files and empty folders are cleaned up after an hour.
 - Record uploads and refused sign-ins with `Dam::WatchFolderNotification.create_file_dropped` and `create_drop_refused`, so they show in the folder's notifications.
 
 ## AI auto-tagging

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -79,6 +79,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.string "storage_key"
     t.string "multipart_upload_id"
     t.jsonb "parts"
+    t.boolean "duplicate", default: false, null: false
     t.index [ "asset_id" ], name: "index_dam_asset_uploads_on_asset_id"
     t.index [ "status", "updated_at" ], name: "index_dam_asset_uploads_on_status_and_updated_at"
     t.index [ "tenant_id" ], name: "index_dam_asset_uploads_on_tenant_id"
@@ -110,6 +111,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.integer "video_width"
     t.integer "visibility_level", default: 0, null: false
     t.bigint "watched_folder_id"
+    t.string "file_checksum"
+    t.bigint "file_byte_size"
     t.index [ "auto_imported" ], name: "index_dam_assets_on_auto_imported"
     t.index [ "deleted_at" ], name: "index_dam_assets_on_deleted_at"
     t.index [ "import_scan_id" ], name: "index_dam_assets_on_import_scan_id"
@@ -118,6 +121,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.index [ "purge_after" ], name: "index_dam_assets_on_purge_after"
     t.index [ "tenant_id", "created_at" ], name: "index_dam_assets_on_tenant_id_and_created_at"
     t.index [ "tenant_id", "deleted_at", "created_at" ], name: "index_dam_assets_on_tenant_id_and_deleted_at_and_created_at"
+    t.index [ "tenant_id", "file_byte_size", "file_checksum" ], name: "index_dam_assets_on_tenant_id_and_file"
     t.index [ "tenant_id", "lineage_id" ], name: "index_dam_assets_on_tenant_id_and_lineage_id"
     t.index [ "tenant_id", "updated_at", "id" ], name: "index_dam_assets_on_tenant_id_and_updated_at_and_id"
     t.index [ "tenant_id" ], name: "index_dam_assets_on_tenant_id"
@@ -193,6 +197,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.index [ "is_active" ], name: "index_dam_drop_zones_on_is_active"
     t.index [ "owner_id" ], name: "index_dam_drop_zones_on_owner_id"
     t.index [ "tenant_id" ], name: "index_dam_drop_zones_on_tenant_id"
+  end
+
+  create_table "dam_duplicate_drops", force: :cascade do |t|
+    t.bigint "tenant_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "asset_id", null: false
+    t.string "name", null: false
+    t.datetime "dropped_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "asset_id" ], name: "index_dam_duplicate_drops_on_asset_id"
+    t.index [ "tenant_id" ], name: "index_dam_duplicate_drops_on_tenant_id"
+    t.index [ "user_id", "asset_id", "name" ], name: "index_dam_duplicate_drops_on_user_id_and_asset_id_and_name", unique: true
   end
 
   create_table "dam_face_detections", force: :cascade do |t|
@@ -322,6 +339,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.index [ "watched_folder_id" ], name: "index_dam_watch_folder_notifications_on_watched_folder_id"
   end
 
+  create_table "dam_watched_folder_duplicates", force: :cascade do |t|
+    t.bigint "watched_folder_id", null: false
+    t.bigint "asset_id", null: false
+    t.string "path", null: false
+    t.bigint "byte_size", null: false
+    t.datetime "modified_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "asset_id" ], name: "index_dam_watched_folder_duplicates_on_asset_id"
+    t.index [ "watched_folder_id", "path" ], name: "index_dam_watched_folder_duplicates_on_folder_and_path", unique: true
+  end
+
   create_table "dam_watched_folders", force: :cascade do |t|
     t.boolean "active", default: true
     t.text "auto_tags"
@@ -394,6 +423,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
   add_foreign_key "dam_drop_zone_subscriptions", "users"
   add_foreign_key "dam_drop_zones", "tenants"
   add_foreign_key "dam_drop_zones", "users", column: "owner_id"
+  add_foreign_key "dam_duplicate_drops", "dam_assets", column: "asset_id", on_delete: :cascade
+  add_foreign_key "dam_duplicate_drops", "tenants", on_delete: :cascade
+  add_foreign_key "dam_duplicate_drops", "users", on_delete: :cascade
   add_foreign_key "dam_face_detections", "dam_assets", column: "asset_id"
   add_foreign_key "dam_face_detections", "dam_face_people", column: "person_id"
   add_foreign_key "dam_face_detections", "tenants"
@@ -412,6 +444,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
   add_foreign_key "dam_tags", "tenants"
   add_foreign_key "dam_watch_folder_notifications", "dam_watched_folders", column: "watched_folder_id"
   add_foreign_key "dam_watch_folder_notifications", "tenants"
+  add_foreign_key "dam_watched_folder_duplicates", "dam_assets", column: "asset_id", on_delete: :cascade
+  add_foreign_key "dam_watched_folder_duplicates", "dam_watched_folders", column: "watched_folder_id", on_delete: :cascade
   add_foreign_key "dam_watched_folders", "tenants"
   add_foreign_key "users", "tenants"
 end

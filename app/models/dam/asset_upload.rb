@@ -93,7 +93,7 @@ module Dam
     def as_api_json
       json = { id: id, status: status, destination: destination, piece_size: bucket? ? part_size : MAX_PIECE,
                byte_size: byte_size, received_bytes: receiving? ? pieces.received_bytes : byte_size, asset_id: asset_id,
-               error: error }
+               duplicate: duplicate, error: error }
       return json unless bucket? && receiving?
 
       parts = received_parts || []
@@ -108,6 +108,47 @@ module Dam
       changed == 1
     end
 
+    # Finishes without the file when the library has one with this checksum (base64 MD5) and
+    # size. Only for assets in the library: the sender hasn't shown that it has the file, so
+    # taking one out of the recycle bin waits until the bytes arrive. Returns whether it did.
+    def finish_with_match!(checksum)
+      match = Dam::Deduplication.match(tenant_id: tenant_id, checksum: checksum, byte_size: byte_size, with_deleted: false)
+      return false unless match
+      return fail!(drop_zone_refusal(match)) && false if drop_zone_refusal(match)
+
+      finished = with_lock do
+        next false unless receiving?
+
+        Dam::Deduplication.absorb(match, tag_names: tag_names)
+        add_to_drop_zone(match)
+        done!(match, duplicate: true)
+        true
+      end
+      bucket? ? remove_from_bucket : pieces.delete if finished
+      finished
+    end
+
+    # Records the asset the file became, or the one that already had it.
+    def done!(asset, duplicate:)
+      # The collection may have been deleted meanwhile: the asset is in the library all the same.
+      Dam::Collection.where(tenant_id: tenant_id, user_id: user_id).find_by(id: collection_id)&.add_asset(asset) if collection_id
+      update!(status: "done", asset: asset, duplicate: duplicate, error: nil)
+    end
+
+    def drop_zone = drop_zone_id && Dam::DropZone.where(tenant_id: tenant_id).find_by(id: drop_zone_id)
+
+    # Why the drop zone the file was sent to can't take it, if it can't.
+    def drop_zone_refusal(asset)
+      return unless drop_zone_id
+      return "The drop zone was deleted." unless (zone = drop_zone)
+
+      "This drop zone doesn't take #{asset.file_type} files." unless zone.accepts_file_type?(asset.file_type)
+    end
+
+    def add_to_drop_zone(asset)
+      drop_zone&.take!(asset, uploaded_by: user, filename: filename, file_size: byte_size)
+    end
+
     def fail!(message)
       update!(status: "failed", error: message)
       bucket? ? discard_from_bucket : pieces.delete
@@ -118,7 +159,11 @@ module Dam
     # What a bucket upload left behind: its unfinished parts, or the joined file if no asset
     # took it.
     def discard_from_bucket
-      return if done? || storage_key.blank?
+      remove_from_bucket unless done?
+    end
+
+    def remove_from_bucket
+      return if storage_key.blank?
 
       bucket = Dam::Bucket.new(ActiveStorage::Blob.service)
       bucket.abort(storage_key, multipart_upload_id) if multipart_upload_id.present?

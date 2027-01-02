@@ -177,7 +177,8 @@ RSpec.describe Dam::WatchedFolderScanJob do
 
     after { FileUtils.rm_rf([ drop_root, watched_dir ]) }
 
-    def drop(user, relative, content = DamSpecHelpers::PNG)
+    # Each file has its own contents: a second copy of one isn't imported.
+    def drop(user, relative, content = DamSpecHelpers::PNG + relative)
       path = File.join(folder.drop_dir_for(user), relative)
       FileUtils.mkdir_p(File.dirname(path))
       File.binwrite(path, content)
@@ -202,6 +203,18 @@ RSpec.describe Dam::WatchedFolderScanJob do
       expect([ File.exist?(top), File.exist?(nested) ]).to eq([ false, false ])
       notification = Dam::WatchFolderNotification.find_by!(type: "file_imported", file_path: top)
       expect(notification.metadata).to eq("dropped_by" => { "id" => uploader.id })
+    end
+
+    it "says what the library has a dropped duplicate as, and who dropped it" do
+      existing = create_asset(owner, name: "IMG_0042.png")
+      path = drop(uploader, "Client-final.png", DamSpecHelpers::PNG)
+
+      expect(scan).to have_attributes(files_processed: 0, files_skipped: 1)
+
+      expect(File.exist?(path)).to be(false)
+      notification = Dam::WatchFolderNotification.find_by!(type: "duplicate_removed")
+      expect(notification.message).to include("Client-final.png", "IMG_0042.png")
+      expect(notification.metadata).to eq("asset_id" => existing.id, "asset_name" => "IMG_0042.png", "dropped_by" => { "id" => uploader.id })
     end
 
     it "imports the folder's own files as the import user, alongside drops" do
