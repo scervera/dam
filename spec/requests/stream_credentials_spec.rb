@@ -67,7 +67,7 @@ RSpec.describe "Stream credentials" do
 
       url = URI(body["url"])
       expect(Net::HTTP.get_response(url).body.b).to eq(png)
-      ranged = Net::HTTP.start(url.host, url.port) { |http| http.get(url.request_uri, "Range" => "bytes=5-27") }
+      ranged = Net::HTTP.start(url.host, url.port, use_ssl: url.scheme == "https") { |http| http.get(url.request_uri, "Range" => "bytes=5-27") }
       expect(ranged.code).to eq("206")
       expect(ranged.body.b).to eq(png[5..27])
     end
