@@ -558,6 +558,17 @@ RSpec.describe "DAM API" do
     end
   end
 
+  path "/uploads/same_names" do
+    before { a_document }
+    endpoint :post, "Find the documents that have these filenames", id: "findDocumentsByFilename", tag: "Uploads",
+             returns: object({ documents: list(object({ filename: string, asset: ref(:Asset) })) }),
+             takes: object({ filenames: list(string) }),
+             about: "To ask, before uploading, whether a file is a new version of a document (check_in_asset_id) or a separate one. " \
+                    "Case doesn't count. Photos, video and audio are never listed. At most 1000 filenames." do
+      let(:body) { { filenames: [ a_document.filename ] } }
+    end
+  end
+
   path "/uploads/{id}" do
     parameter name: :id, in: :path, schema: integer
     let(:id) { an_upload.id }

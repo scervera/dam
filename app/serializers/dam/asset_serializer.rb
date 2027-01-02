@@ -28,6 +28,8 @@ module Dam
     attribute(:file_type) { |asset| AssetUrls.mime_type(asset) }
     attribute(:file_category) { |asset| asset.file_type }
     attribute(:content_type) { |asset| AssetUrls.mime_type(asset) }
+    # What a download should be called, and for a document the filename a new version must have.
+    attribute(:download_filename) { |asset| asset.download_filename if asset.file.attached? }
     # Of documents and design files (see Dam::DocumentVersions); others stay at version 1.
     attribute(:versionable, &:versionable?)
     attribute(:version, &:current_version)

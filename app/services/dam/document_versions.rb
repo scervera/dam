@@ -125,6 +125,22 @@ module Dam
       found.first if found.one?
     end
 
+    # The documents in assets (a relation) with each of these filenames: { filename => [assets] },
+    # oldest first, without the filenames that have none. For asking, before an upload, whether
+    # a file is a new version.
+    def with_filenames(assets, filenames)
+      wanted = filenames.uniq.group_by { |filename| Dam::Asset.filename_key(filename) }
+      types = Dam::Asset::DOCUMENT_CONTENT_TYPES + Dam::DesignFile::IMAGE_TYPES
+      # Names only, to load just the documents that may match.
+      names = assets.joins(file_attachment: :blob).where(active_storage_blobs: { content_type: types })
+                    .pluck("dam_assets.id", "dam_assets.name", "active_storage_blobs.filename")
+      ids = names.filter_map do |id, name, stored|
+        id if [ stored, name, "#{name}#{File.extname(stored)}" ].any? { |mine| wanted.key?(Dam::Asset.filename_key(mine)) }
+      end
+      documents = assets.where(id: ids).includes(:checked_out_by, :user, :tenant, :tags, file_attachment: :blob, thumbnail_attachment: :blob).order(:id).to_a
+      wanted.values.flatten.index_with { |filename| documents.select { |asset| asset.filename_matches?(filename) } }.compact_blank
+    end
+
     def same_file?(asset, checksum, byte_size)
       checksum.present? && asset.file_checksum == checksum && asset.file_byte_size == byte_size
     end

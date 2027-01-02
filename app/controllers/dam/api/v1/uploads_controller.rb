@@ -17,13 +17,18 @@ module Dam
       #                                          the asset is created in the background
       #                                          With check_in_asset_id in the announcement, the file
       #                                          becomes that document's next version (version in the answer)
+      #   POST   uploads/same_names { filenames } -> the documents that have them, to ask first whether
+      #                                          a file is a new version (check_in_asset_id)
       #   GET    uploads/:id                  -> status: receiving, finishing, done (asset_id) or failed (error)
       #   DELETE uploads/:id                  cancels
       #
       # Announcing the same client_id again returns the same upload, with received_bytes to
       # resume from. Errors are { error, code, ... }. POST /assets still takes a whole file.
       class UploadsController < BaseController
-        before_action :load_upload, except: :create
+        # Filenames in one question to same_names.
+        MAX_NAMES = 1000
+
+        before_action :load_upload, except: %i[create same_names]
 
         def show = render_upload(@upload)
 
@@ -38,6 +43,19 @@ module Dam
           return if refused?(attrs, drop_zone, to_bucket: bucket.present?)
 
           announce(attrs.except(:note, :base_version).merge(drop_zone_id: drop_zone&.id, collection_id: collection&.id), bucket)
+        end
+
+        # Which documents have these filenames: { documents: [{ filename, asset }] }, several for one
+        # filename when the library has them. Photos, video and audio never count.
+        def same_names
+          authorize Dam::Asset.new(tenant: Dam.current_tenant, user: current_user), :check_in?
+          names = Array(params.require(:filenames)).map { |name| Dam::AssetUpload.normalize_value_for(:filename, name) }
+          return render_code(:too_many, "Ask about at most #{MAX_NAMES} filenames at once.", :unprocessable_content) if names.size > MAX_NAMES
+
+          found = Dam::DocumentVersions.with_filenames(policy_scope(tenant_scope(Dam::Asset)), names)
+          render json: { documents: found.flat_map do |filename, assets|
+            assets.map { |asset| { filename: filename, asset: Dam::AssetSerializer.flat(asset) } }
+          end }
         end
 
         def piece
@@ -124,6 +142,8 @@ module Dam
             existing = attrs[:client_id].presence && uploads.find_by(client_id: attrs[:client_id])
             # A finished or failed file sent again is a new upload.
             existing = existing.destroy! && nil if existing&.done? || existing&.failed?
+            # Going on with a check-in: what was said about it this time counts.
+            existing.update!(attrs.slice(:note, :base_version)) if existing&.check_in? && existing.receiving?
             next render_announced(existing) if existing
 
             upload = uploads.new(attrs)

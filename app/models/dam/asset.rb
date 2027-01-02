@@ -413,9 +413,10 @@ module Dam
     # it's downloaded with after a rename. Case doesn't count, nor how accents are encoded (macOS
     # and Windows differ).
     def filename_matches?(other)
-      key = ->(value) { value.to_s.scrub.unicode_normalize(:nfc).downcase(:fold) }
-      [ filename, download_filename ].any? { |mine| key.(mine) == key.(other) }
+      [ filename, download_filename ].any? { |mine| Dam::Asset.filename_key(mine) == Dam::Asset.filename_key(other) }
     end
+
+    def self.filename_key(value) = value.to_s.scrub.unicode_normalize(:nfc).downcase(:fold)
 
     def enqueue_new_version
       Dam::NewVersionJob.perform_later(id, current_version)

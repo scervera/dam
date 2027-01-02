@@ -35,6 +35,7 @@ module OpenapiSchemas
       thumbnail_url: nullable(STRING), preview_url: nullable(STRING), poster_frame_url: nullable(STRING),
       file_type: nullable(STRING).merge(description: "MIME type"), content_type: nullable(STRING),
       file_category: nullable(STRING).merge(description: "image, video, audio, pdf or document"),
+      download_filename: nullable(STRING).merge(description: "What a download should be called; for a document, also the filename a new version must have"),
       versionable: BOOLEAN.merge(description: "A document or design file: it has versions and can be checked out"),
       version: INTEGER.merge(description: "The number of the latest version, which the asset's own file is"),
       checked_out_by: nullable(ANY_OBJECT), checked_out_at: nullable(TIME),

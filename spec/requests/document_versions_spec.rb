@@ -443,4 +443,50 @@ RSpec.describe "Document versions" do
       expect(document.reload).to have_attributes(current_version: 1, checked_out_by: ben)
     end
   end
+
+  describe "asking which documents have a filename" do
+    def same_names(user, *names)
+      api(:post, "/uploads/same_names", user, filenames: names)
+      json["documents"]&.map { |found| [ found["filename"], found["asset"]["id"] ] }
+    end
+
+    it "finds them whatever the case and accents, by the original name or the one they're downloaded with" do
+      cafe = create_document(ana, name: "Café.pdf", body: third)
+      document.update!(name: "Summer")
+      expect(same_names(ben, "BROCHURE.PDF", "summer.pdf", "Cafe\u0301.pdf", "Other.pdf")).to contain_exactly(
+        [ "BROCHURE.PDF", document.id ], [ "summer.pdf", document.id ], [ "Cafe\u0301.pdf", cafe.id ]
+      )
+      api(:get, "/assets/#{document.id}", ben)
+      expect(json["download_filename"]).to eq("Summer.pdf")
+    end
+
+    it "lists every document with the name, and who has it checked out" do
+      other = create_document(ben, body: second)
+      Dam::DocumentVersions.check_out(other, ben)
+      expect(same_names(ana, "Brochure.pdf").map(&:last)).to eq([ document.id, other.id ])
+      expect(json["documents"].last["asset"]).to include("version" => 1, "checked_out_by" => { "id" => ben.id })
+    end
+
+    it "leaves out photos, deleted documents and other tenants'" do
+      photo = create_asset(ana)
+      document.update!(deleted_at: Time.current)
+      expect(same_names(ana, photo.filename, photo.name, "Brochure.pdf")).to eq([])
+
+      document.update!(deleted_at: nil)
+      expect(same_names(create_user(create_tenant), "Brochure.pdf")).to eq([])
+    end
+
+    it "is for those who may upload, and has a limit" do
+      same_names(viewer, "Brochure.pdf")
+      expect(response).to have_http_status(:forbidden)
+      same_names(ana, *Array.new(1001) { "#{_1}.pdf" })
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+  end
+
+  it "takes the note and starting version of a check-in that is announced again" do
+    id = announce(ben, second, client_id: "a", note: "Old")
+    expect(announce(ben, second, client_id: "a", note: "New", base_version: 1)).to eq(id)
+    expect(Dam::AssetUpload.find(id)).to have_attributes(note: "New", base_version: 1)
+  end
 end

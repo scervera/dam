@@ -311,6 +311,8 @@ A check-in is refused, before any bytes are sent and again when they have arrive
 - `newer_version` (409, with `current_version`): a version was added since `base_version`, or since the sender checked it out. To go on anyway, send the latest number as `base_version`.
 - `not_versionable` (422). When the file has arrived, the upload can also fail with `error_code` `invalid_file` or `deleted`.
 
+To ask about a normal upload whether it is a new version, send the filenames to `POST /uploads/same_names` with `{ filenames }`. It answers with the documents that have them (`{ documents: [{ filename, asset }] }`).
+
 Checking in without checking out first is fine when nobody has the document. Checkouts don't expire. A checked-out document can't be deleted, by admins either, until it's checked in or released; then its whole history goes to the recycle bin with it. A new version gets a new thumbnail, but AI tagging and face detection don't run again.
 
 ### Accepted types

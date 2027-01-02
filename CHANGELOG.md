@@ -7,6 +7,8 @@
 - `POST /assets/:id/check_out` and `/release`, `GET /assets/:id/versions`, `POST /assets/:id/versions/:number/restore` and `DELETE /assets/:id/versions/:number`. `GET /assets/:id/stream` and `/stream_url` take `?version=`.
 - `POST /uploads` with `check_in_asset_id` (and optionally `note` and `base_version`) checks a file in. Uploads have `version` and `error_code`.
 - Assets have `versionable`, `version`, `checked_out_by`, `checked_out_at` and `checked_out_version`, in lists too.
+- `POST /uploads/same_names` lists the documents that have given filenames, so a client can ask whether a file is a new version before sending it.
+- Assets have `download_filename`.
 - A network drop becomes the next version when its uploader has the document with that filename checked out, with a new notification type, `document_checked_in`.
 - `Dam::DocumentVersions`, for hosts that do the same in Ruby, and `Dam::AssetPolicy#check_out?`, `check_in?`, `release?` and `delete_version?`.
 
