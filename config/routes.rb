@@ -94,6 +94,11 @@ Dam::Engine.routes.draw do
       end
     end
 
+    # Files the library has more than once.
+    resources :duplicates, only: :index do
+      post :merge, on: :collection
+    end
+
     resources :quarantined_drops, only: [ :index, :destroy ]
     resource :duplicate_drops, only: :destroy
     resources :duplicate_drops, only: :index

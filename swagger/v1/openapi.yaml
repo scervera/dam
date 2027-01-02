@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: DAM API
-  version: 0.16.0
+  version: 0.17.0
   description: The dam gem's JSON API. Host applications decide how users sign in,
     may add asset attributes, and choose the fields of an asset's user and tenant.
 servers:
@@ -3138,6 +3138,150 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Error"
+  "/duplicates":
+    get:
+      summary: List files the library has more than once
+      tags:
+      - Duplicates
+      operationId: listDuplicates
+      description: Admins and owners. Assets with the same checksum and size, those
+        that waste the most space first, up to 100 groups a page and the first 20
+        assets of each, the one to keep first. Image edits and the recycle bin aren't
+        counted. copies and bytes count all but one asset of each group.
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/DuplicateGroup"
+                  totals:
+                    type: object
+                    properties:
+                      groups:
+                        type: integer
+                      copies:
+                        type: integer
+                      bytes:
+                        type: integer
+                      mergeable_groups:
+                        type: integer
+                      mergeable_copies:
+                        type: integer
+                      mergeable_bytes:
+                        type: integer
+                    required:
+                    - groups
+                    - copies
+                    - bytes
+                    - mergeable_groups
+                    - mergeable_copies
+                    - mergeable_bytes
+                  page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total_pages:
+                    type: integer
+                  retention_days:
+                    type: integer
+                required:
+                - groups
+                - totals
+                - page
+                - per_page
+                - total_pages
+                - retention_days
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/duplicates/merge":
+    post:
+      summary: Merge duplicates
+      tags:
+      - Duplicates
+      operationId: mergeDuplicates
+      description: 'Admins and owners. With key, merges one group and answers with
+        the asset that is kept, copies and bytes. With all: true, merges the next
+        groups that can be merged and answers with groups, copies, bytes, skipped
+        and next: repeat with after set to next until it is null. The kept asset gets
+        the others'' tags, collections, drop zones, faces and image edits; the others
+        go to the recycle bin. 409 with code versions, checked_out or file_missing
+        when a group can''t be merged, 404 when it is gone.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  asset:
+                    "$ref": "#/components/schemas/Asset"
+                  groups:
+                    type: integer
+                  copies:
+                    type: integer
+                  bytes:
+                    type: integer
+                  next:
+                    type: string
+                    nullable: true
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        code:
+                          type: string
+                      required:
+                      - key
+                      - code
+                required:
+                - copies
+                - bytes
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                all:
+                  type: boolean
+                after:
+                  type: string
+                  nullable: true
+        required: true
   "/face_people":
     get:
       summary: List people
@@ -4754,6 +4898,39 @@ components:
       - asset_id
       - asset_name
       - dropped_at
+    DuplicateGroup:
+      type: object
+      properties:
+        key:
+          type: string
+          description: Names the group when merging it
+        byte_size:
+          type: integer
+        count:
+          type: integer
+        extra_bytes:
+          type: integer
+          description: What all copies but one take
+        blocked:
+          type: string
+          nullable: true
+          description: 'Why it can''t be merged: versions (several copies have a version
+            history) or checked_out (a copy that would go is checked out)'
+        keep_id:
+          type: integer
+          description: The asset that merging keeps
+        assets:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Asset"
+      required:
+      - key
+      - byte_size
+      - count
+      - extra_bytes
+      - blocked
+      - keep_id
+      - assets
     FolderScan:
       type: object
       properties:

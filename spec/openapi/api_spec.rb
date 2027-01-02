@@ -722,6 +722,31 @@ RSpec.describe "DAM API" do
              query: { "ids[]": list(integer) }, about: "Takes them off the list. Nothing is deleted from the library."
   end
 
+  # --- Duplicates
+  path "/duplicates" do
+    before { create_asset(user) }
+    totals = object({ groups: integer, copies: integer, bytes: integer, mergeable_groups: integer, mergeable_copies: integer, mergeable_bytes: integer })
+    endpoint :get, "List files the library has more than once", id: "listDuplicates", tag: "Duplicates", query: { page: integer, per_page: integer },
+             returns: object({ groups: list(ref(:DuplicateGroup)), totals: totals, page: integer, per_page: integer, total_pages: integer, retention_days: integer }),
+             about: "Admins and owners. Assets with the same checksum and size, those that waste the most space first, up to 100 groups a page " \
+                    "and the first 20 assets of each, the one to keep first. Image edits and the recycle bin aren't counted. copies and bytes " \
+                    "count all but one asset of each group."
+  end
+
+  path "/duplicates/merge" do
+    before { create_asset(user) }
+    endpoint :post, "Merge duplicates", id: "mergeDuplicates", tag: "Duplicates",
+             returns: object({ asset: ref(:Asset), groups: integer, copies: integer, bytes: integer, next: { type: :string, nullable: true },
+                               skipped: list(object({ key: string, code: string })) }, optional: %i[asset groups next skipped]),
+             takes: object({ key: string, all: { type: :boolean }, after: { type: :string, nullable: true } }, optional: %i[key all after]),
+             about: "Admins and owners. With key, merges one group and answers with the asset that is kept, copies and bytes. With all: true, merges " \
+                    "the next groups that can be merged and answers with groups, copies, bytes, skipped and next: repeat with after set to next " \
+                    "until it is null. The kept asset gets the others' tags, collections, drop zones, faces and image edits; the others go to the " \
+                    "recycle bin. 409 with code versions, checked_out or file_missing when a group can't be merged, 404 when it is gone." do
+      let(:body) { { all: true } }
+    end
+  end
+
   # --- Faces
   person_fields = object({ name: string, thumbnail_asset_id: integer }, optional: [ :thumbnail_asset_id ])
 

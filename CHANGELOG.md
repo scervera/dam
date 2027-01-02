@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0
+
+### Added
+- **Merging duplicates already in the library.** `GET /duplicates` lists the files the library has more than once, with the space the copies take, and `POST /duplicates/merge` merges one group or, a few at a time, all. Admins and owners only. See "Duplicates already in the library" in the README.
+- `asset_merging.dam`, before a duplicate goes to the recycle bin: move your own references to the asset that is kept.
+
+### Fixed
+- A document that goes to the recycle bin at the same moment can't be checked out or given a restored version any more.
+
+### Upgrading
+There is no migration. If your app has tables that refer to assets, subscribe to `asset_merging.dam`.
+
 ## 0.16.0
 
 ### Added

@@ -103,6 +103,6 @@ module Dam
         connection.execute("SELECT pg_advisory_unlock(hashtextextended(#{key}, 0))")
       end
     end
-    private_class_method :one_at_a_time, :find_in
+    private_class_method :find_in
   end
 end

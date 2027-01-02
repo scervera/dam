@@ -148,6 +148,7 @@ The DAM publishes `ActiveSupport::Notifications` events for side effects your ap
 | `asset_deleted.dam` | `asset:` | After an asset is moved to the recycle bin, and again when its row is deleted (`asset.destroyed?`). Can repeat, so handle it idempotently |
 | `collection_changed.dam` | `collection:` | After a collection or its assets change, or it is deleted (`collection.destroyed?`) |
 | `asset_destroying.dam` | `asset:` | Before an asset row is deleted. Delete rows that reference it here; an exception aborts the delete |
+| `asset_merging.dam` | `asset:`, `into:` | Before a duplicate (`asset`) goes to the recycle bin in favour of the one that is kept (`into`), in the same transaction. Move rows that reference it here; an exception undoes the merge |
 | `ai_usage.dam` | `tenant:`, `input_tokens:`, `output_tokens:`, `provider:`, `model:` | After each AI request |
 
 ```ruby
@@ -269,6 +270,17 @@ Each tenant's library keeps one copy of a file: one with the same checksum and s
 To save sending such a file, look at `checksum_wanted` in the answer to step 1. When it's true the library has a file of that size: send the base64 MD5 of the whole file to `POST /uploads/:id/checksum` with `{ checksum }`. The answer is the upload, either `done` or still `receiving`, in which case go on with step 2. This is optional, and never restores from the recycle bin: for that the file itself has to arrive.
 
 A host that adds files itself should do it through `Dam::Deduplication.add(asset)` instead of `asset.save!`. It returns `nil` for an invalid asset, and otherwise a result with the `asset` in the library and `duplicate?`.
+
+#### Duplicates already in the library
+
+Files added before 0.15.0, or restored from the recycle bin, can be in the library more than once. Nothing merges them by itself. For admins and owners:
+
+- `GET /duplicates` lists groups of assets with the same checksum and size, those that waste the most space first, with totals. Image edits don't count.
+- `POST /duplicates/merge` with `{ key }` merges one group. With `{ all: true }` it merges the next few and answers with `next`; repeat with `after` set to that until it's `null`.
+
+The asset with a version history is kept, or else the oldest whose file is in storage. It gets the others' tags, collections, drop zones, faces and image edits, and a description if it has none. The others go to the recycle bin, so their space is free once they are purged. One that is restored from there has its own tags and collections, but what could only belong to one asset stays with the kept one.
+
+A group is left alone (409, `blocked` in the list) when several copies have a version history (`versions`) or one that would go is checked out (`checked_out`).
 
 #### Straight to the bucket
 

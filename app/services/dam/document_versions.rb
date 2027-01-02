@@ -45,8 +45,6 @@ module Dam
     # they started from, when known: for whoever has the document checked out, it's the one they
     # took, unless they say otherwise.
     def check!(asset, user, filename:, base_version: nil)
-      raise Refused.new(:deleted, "The document was deleted.") if asset.deleted_at
-
       refuse_unversionable(asset)
       refuse_checked_out(asset, user)
       unless asset.filename_matches?(filename)
@@ -180,6 +178,8 @@ module Dam
     end
 
     def refuse_unversionable(asset)
+      raise Refused.new(:deleted, "The document was deleted.") if asset.deleted_at
+
       raise Refused.new(:not_versionable, "Only documents and design files have versions.") unless asset.versionable?
     end
 

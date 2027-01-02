@@ -62,6 +62,13 @@ RSpec.describe "Document versions" do
   end
 
   describe "checking out" do
+    it "is refused for a document that went to the recycle bin just before" do
+      loaded = Dam::Asset.find(document.id)
+      document.soft_delete!
+      expect { Dam::DocumentVersions.check_out(loaded, ben) }.to raise_error(Dam::DocumentVersions::Refused) { |refused| expect(refused.code).to eq(:deleted) }
+      expect(document.reload).not_to be_checked_out
+    end
+
     it "shows who has the document and since when, in the asset and in lists" do
       api(:post, "/assets/#{document.id}/check_out", ben)
       expect(response).to have_http_status(:ok)
